@@ -1329,6 +1329,24 @@ describe("Damaged files", () => {
     expect(store.characters.map((c) => c.name)).toEqual(["Otto Brandt"]);
   });
 
+  it("a characters.json fixed while Settings is open shows when Settings closes", async () => {
+    store.characters = [otto()];
+    store.damaged.characters = DAMAGED("characters.json");
+    const user = await openWorld();
+    expect(main().getByRole("alert")).toHaveTextContent(
+      DAMAGED("characters.json"),
+    );
+    await user.click(appSettings());
+    store.damaged.characters = undefined;
+
+    await user.click(appSettings());
+
+    expect(
+      await main().findByRole("button", { name: /^Otto Brandt/ }),
+    ).toBeVisible();
+    expect(main().queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps the error on screen while a reload runs", async () => {
     store.damaged.characters = DAMAGED("characters.json");
     const user = await openWorld();

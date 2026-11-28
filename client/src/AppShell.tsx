@@ -178,6 +178,10 @@ export function AppShell() {
         const click = ++railClicks.current;
         if (settings !== null) {
           setSettings(null);
+          // The tab shows again, so its data reloads as on a tab switch:
+          // a damaged file may have been fixed meanwhile.
+          if (activeId !== "notes") reloadPeople();
+          if (activeId === "session") table.reload();
           return;
         }
         if (!(await leavePersonForms())) return;

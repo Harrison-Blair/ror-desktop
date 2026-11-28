@@ -957,6 +957,28 @@ describe("Rounds and Sessions pages", () => {
   });
 });
 
+describe("A damaged table", () => {
+  it("fixed while Settings is open, shows when Settings closes", async () => {
+    withRounds(roundFour());
+    // biome-ignore lint/style/noNonNullAssertion: set by the fake
+    const real = sessionApi.getSession.getMockImplementation()!;
+    sessionApi.getSession.mockRejectedValue("table.json is damaged.");
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    expect(await main().findByRole("alert")).toHaveTextContent(
+      "table.json is damaged.",
+    );
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    sessionApi.getSession.mockImplementation(real);
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(await main().findByRole("region", { name: "Now" })).toBeVisible();
+    expect(main().queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
 describe("The timer pill", () => {
   const pill = () => screen.queryByRole("timer", { name: "Turn timer" });
 
