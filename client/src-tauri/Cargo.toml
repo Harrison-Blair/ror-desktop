@@ -28,3 +28,23 @@ uuid = { version = "1.28.0", features = ["v4"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt", "test-util"] }
+
+# Photo thumbnails take about 30 times longer to make without optimisation.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.weezl]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
