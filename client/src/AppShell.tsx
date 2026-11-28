@@ -184,9 +184,10 @@ export function AppShell() {
         if (click !== railClicks.current) return;
         setSettings("providers");
         setRailPanelOpen(true);
-        // Settings hides the editor, so the open note's edit is saved after
-        // the switch. A failed save shows a toast and keeps the text.
+        // Settings hides the editors, so the open notes' edits are saved
+        // after the switch. A failed save shows a toast and keeps the text.
         notes.flush();
+        session.flush();
       },
     },
   ];
@@ -207,8 +208,8 @@ export function AppShell() {
     (await notes.leaveCharacterEdit());
 
   // Shows a tab, and on World the sheet of `personId` when given. The tab
-  // shows at once; the open note's edit is saved and the data reloads after
-  // the switch. A failed save shows a toast and keeps the editor's text.
+  // shows at once; the open notes' edits are saved and the data reloads
+  // after the switch. A failed save shows a toast and keeps the editor's text.
   // Resolves false when the tab wasn't shown.
   const showTab = async (id: string, personId?: string) => {
     const click = ++railClicks.current;
@@ -224,6 +225,8 @@ export function AppShell() {
       // The files may have been fixed or changed since the last load.
       reloadPeople();
     }
+    // Notes and World hide the round note.
+    if (id !== "session") session.flush();
     if (id === "session") table.reload();
     return true;
   };

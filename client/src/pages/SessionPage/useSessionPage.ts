@@ -43,9 +43,11 @@ export const sectionOf = (screen: SessionScreen): SessionSection => {
 export type SessionView = ReturnType<typeof useSessionView>;
 
 export type SessionPage = {
-  // Leaves the shown screen: saves an open note and asks before discarding
-  // a game date edit. Resolves false to stay.
+  // Leaves the shown screen: asks before discarding a game date edit.
+  // Resolves false to stay.
   leave: () => Promise<boolean>;
+  // Saves the open note's pending edit. Resolves false when the save failed.
+  flush: () => Promise<boolean>;
   // Shows Overview the next time Session is shown.
   showOverview: () => void;
   view: SessionView;
@@ -57,6 +59,7 @@ export function useSessionPage(options: SessionPageOptions): SessionPage {
   const view = useSessionView(options);
   return {
     leave: view.leave,
+    flush: view.flush,
     showOverview: () => view.setScreen({ kind: "overview" }),
     view,
   };
@@ -70,9 +73,10 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
   // The open note, so its pending edit is saved before it closes.
   const note = useRef<RoundNoteHandle>(null);
 
+  const flush = () => note.current?.flush() ?? Promise.resolve(true);
+
   const leave = async () => {
     if (!active) return true;
-    if (note.current && !(await note.current.flush())) return false;
     if (!formDirty.current) return true;
     if (!(await confirmDiscard())) return false;
     formDirty.current = false;
@@ -80,8 +84,10 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
     return true;
   };
 
-  // Shows another screen of Session, leaving the shown one first.
+  // Shows another screen of Session, leaving the shown one first. A note
+  // that can't be saved stays open.
   const go = async (next: SessionScreen) => {
+    if (!(await flush())) return;
     if (!(await leave())) return;
     setScreen(next);
   };
@@ -96,5 +102,6 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
       formDirty.current = dirty;
     },
     leave,
+    flush,
   };
 }

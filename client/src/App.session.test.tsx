@@ -704,6 +704,83 @@ describe("Round notes", () => {
     expect(session.notes.get("note-interterm-4")).toBe("Strike");
   });
 
+  // Holds the next round note write until the returned function is called.
+  const holdNoteWrite = () => {
+    // biome-ignore lint/style/noNonNullAssertion: set by the fake
+    const real = sessionApi.writeRoundNote.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    sessionApi.writeRoundNote.mockImplementationOnce(async (...args) => {
+      await held;
+      return real(...args);
+    });
+    return async () => act(async () => release());
+  };
+  const shownNote = async () =>
+    EditorView.findFromDOM(
+      await main().findByRole("textbox"),
+    )?.state.doc.toString();
+  const openInterterm = async () => {
+    withRounds(roundFour());
+    const user = await openSession();
+    await user.click(
+      roundBox().getByRole("button", { name: "Open GM · Interterm note" }),
+    );
+    return user;
+  };
+
+  it("shows World before a slow save of the open note ends", async () => {
+    const user = await openInterterm();
+    await typeInNote("Strike");
+    const release = holdNoteWrite();
+
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    expect(
+      screen.getByRole("button", { name: "World", pressed: true }),
+    ).toBeInTheDocument();
+    expect(session.notes.get("note-interterm-4")).toBeUndefined();
+    await release();
+    await waitFor(() =>
+      expect(session.notes.get("note-interterm-4")).toBe("Strike"),
+    );
+  });
+
+  it("keeps the unsaved edit through Session, World and Session, and saves it", async () => {
+    const user = await openInterterm();
+    await typeInNote("Strike");
+    const release = holdNoteWrite();
+
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
+    // The save still runs: the disk has no text yet.
+    expect(session.notes.get("note-interterm-4")).toBeUndefined();
+    expect(await shownNote()).toBe("Strike");
+    await release();
+    await waitFor(() =>
+      expect(session.notes.get("note-interterm-4")).toBe("Strike"),
+    );
+    expect(await shownNote()).toBe("Strike");
+  });
+
+  it("opens World when the note can't be saved; the note keeps its edit", async () => {
+    const user = await openInterterm();
+    await typeInNote("Strike");
+    sessionApi.writeRoundNote.mockRejectedValueOnce("Disk full.");
+
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    expect(
+      screen.getByRole("button", { name: "World", pressed: true }),
+    ).toBeInTheDocument();
+    expect(await findAlert()).toHaveTextContent("Disk full.");
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    expect(await shownNote()).toBe("Strike");
+  });
+
   it("Read whole round shows every note in turn order", async () => {
     withRounds(roundFour());
     session.notes.set("note-ana", "Ana *went first*.");

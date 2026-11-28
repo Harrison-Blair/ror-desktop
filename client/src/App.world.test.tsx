@@ -436,6 +436,25 @@ describe("World tab", () => {
 });
 
 describe("Notes character sheet", () => {
+  it("its sheet and a World sheet can both be open without shared ids", async () => {
+    store.characters = [rosa()];
+    store.meId = "rosa-alvarez";
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: /^Rosa Alvarez/ }),
+    );
+    await main().findByRole("heading", { name: /^Rosa Alvarez/ });
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(card("Rosa Alvarez"));
+    await main().findByRole("heading", { name: /^Rosa Alvarez/ });
+
+    const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(main().getByRole("region", { name: "Stats" })).toBeVisible();
+  });
+
   it("opens and edits your character without leaving Notes", async () => {
     store.characters = [rosa()];
     store.meId = "rosa-alvarez";

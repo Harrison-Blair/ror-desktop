@@ -75,28 +75,37 @@ export function RoundNote({
 
   useEffect(() => {
     let alive = true;
-    readRoundNote(noteId).then(
-      (disk) => {
-        if (!alive) return;
-        latest.current = disk;
-        setText(disk);
-      },
-      (e) => {
-        if (!alive) return;
-        setFailed(true);
-        notify({ kind: "error", message: errorMessage(e) });
-      },
-    );
-    // A write from the chat agent shows here unless an edit is pending,
-    // which wins.
-    const written = (event: Event) => {
-      if ((event as CustomEvent).detail !== noteId) return;
+    // Reads the note again unless an edit is pending, which wins.
+    const reread = () => {
       if (dirty.current || saving.current) return;
       readRoundNote(noteId).then((disk) => {
         if (!alive || dirty.current) return;
         latest.current = disk;
         setText(disk);
       });
+    };
+    if (latest.current !== undefined) {
+      // Shown again after a hidden tab: the text is kept, and the save that
+      // hiding started can still run.
+      reread();
+    } else {
+      readRoundNote(noteId).then(
+        (disk) => {
+          if (!alive) return;
+          latest.current = disk;
+          setText(disk);
+        },
+        (e) => {
+          if (!alive) return;
+          setFailed(true);
+          notify({ kind: "error", message: errorMessage(e) });
+        },
+      );
+    }
+    // A write from the chat agent shows here.
+    const written = (event: Event) => {
+      if ((event as CustomEvent).detail !== noteId) return;
+      reread();
     };
     window.addEventListener(ROUND_NOTE_WRITTEN, written);
     return () => {
