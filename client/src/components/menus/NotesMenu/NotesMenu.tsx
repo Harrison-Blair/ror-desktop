@@ -16,6 +16,7 @@ import {
 } from "@/components/FileTree/FileTree";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
+import { type HiddenSave, type Ticket, takeTicket } from "@/lib/hiddenSave";
 import {
   chooseNotesFolder,
   createEntry,
@@ -117,8 +118,9 @@ export type NotesMenuProps = {
   // selected row, so selecting a folder leaves the current note open.
   openNote: string | null;
   setOpenNote: Dispatch<SetStateAction<string | null>>;
-  // Opens a file in the main panel. It can keep a pending person edit open.
-  onOpenNote?: (path: string) => void;
+  // Opens a file in the main panel, with the ticket its click or create
+  // took. It can keep a pending person edit open.
+  onOpenNote: (path: string, ticket: Ticket) => void;
   // Runs before changing the notes root. Resolving false keeps it unchanged.
   beforeChooseFolder?: () => Promise<boolean>;
   // Saves the open note before a rename, move or folder switch. Resolving
@@ -130,8 +132,8 @@ export type NotesMenuProps = {
   gameDate?: string;
   photoVersion?: number;
   onOpenMe?: () => void;
-  // Goes up at each hide and show of the Notes page (see HiddenSave).
-  visits?: { current: number };
+  // Notes' gate, for the tickets of tree clicks and creates.
+  gate: HiddenSave;
 };
 
 export function NotesMenu({
@@ -143,14 +145,14 @@ export function NotesMenu({
   setSelected,
   openNote,
   setOpenNote,
-  onOpenNote = setOpenNote,
+  onOpenNote,
   beforeChooseFolder = async () => true,
   saveOpenNote = async () => true,
   me,
   gameDate,
   photoVersion = 0,
   onOpenMe = () => {},
-  visits,
+  gate,
 }: NotesMenuProps) {
   const notify = useToast();
   const [entries, setEntries] = useState<TreeEntry[]>();
@@ -301,17 +303,15 @@ export function NotesMenu({
         selected={selected}
         setSelected={setSelected}
         onActivate={(entry) => {
-          if (entry.kind === "file") onOpenNote(entry.path);
+          if (entry.kind === "file") onOpenNote(entry.path, takeTicket(gate));
         }}
         onCreate={(parent, kind, name) => {
           // A note made after Notes hid is not opened: the note that was
           // left stays open.
-          const visit = visits?.current;
+          const ticket = takeTicket(gate);
           return reloadAfterNameEdit(createEntry(parent, kind, name)).then(
             (path) => {
-              if (kind === "file" && visits?.current === visit) {
-                onOpenNote(path);
-              }
+              if (kind === "file") onOpenNote(path, ticket);
               return path;
             },
           );

@@ -870,22 +870,22 @@ describe("people tools while World and Notes are hidden", () => {
     expect(sheet().getByRole("button", { name: /^Otto Brandt/ })).toBeVisible();
   });
 
-  it("people_edit shows on the open sheet and the character button", async () => {
+  it("people_edit shows on the character button and the open sheet", async () => {
     const user = await hidePages();
     await ok("people_edit", {
       id: "otto-brandt",
       name: "Otto Brandt Jr.",
       description: "Sets type at night.",
     });
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent("Otto Brandt Jr.Printer, Asahi"),
+    );
     await show(user, "World");
     expect(
       await sheet().findByRole("heading", { name: /^Otto Brandt Jr\./ }),
     ).toBeVisible();
     expect(sheet().getByText("Sets type at night.")).toBeVisible();
-    await show(user, "Notes");
-    await vi.waitFor(() =>
-      expect(meButton()).toHaveTextContent("Otto Brandt Jr.Printer, Asahi"),
-    );
   });
 
   it("people_delete closes the open sheet and takes the person off the list", async () => {
@@ -900,7 +900,7 @@ describe("people tools while World and Notes are hidden", () => {
     expect(sheet().getByRole("button", { name: /^Otto Brandt/ })).toBeVisible();
   });
 
-  it("people_add_job shows on the open sheet and the character button", async () => {
+  it("people_add_job shows on the character button and the open sheet", async () => {
     const user = await hidePages();
     await ok("people_add_job", {
       id: "otto-brandt",
@@ -908,44 +908,44 @@ describe("people tools while World and Notes are hidden", () => {
       employer: "Mainichi",
       start_date: "1955",
     });
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent("Otto BrandtEditor · Printer"),
+    );
     await show(user, "World");
     await vi.waitFor(() =>
       expect(jobs().map((job) => job?.match(/^(Editor|Printer)/)?.[0])).toEqual(
         ["Editor", "Printer"],
       ),
     );
-    await show(user, "Notes");
-    await vi.waitFor(() =>
-      expect(meButton()).toHaveTextContent("Otto BrandtEditor · Printer"),
-    );
   });
 
-  it("people_edit_job shows on the open sheet and the character button", async () => {
+  it("people_edit_job shows on the character button and the open sheet", async () => {
     const user = await hidePages();
     await ok("people_edit_job", {
       id: "otto-brandt",
       job_id: "job-1",
       job: "Typesetter",
     });
-    await show(user, "World");
-    await vi.waitFor(() =>
-      expect(jobs()).toEqual([expect.stringMatching(/^Typesetter/)]),
-    );
     await show(user, "Notes");
     await vi.waitFor(() =>
       expect(meButton()).toHaveTextContent("Otto BrandtTypesetter, Asahi"),
     );
+    await show(user, "World");
+    await vi.waitFor(() =>
+      expect(jobs()).toEqual([expect.stringMatching(/^Typesetter/)]),
+    );
   });
 
-  it("people_remove_job takes the job off the open sheet and the character button", async () => {
+  it("people_remove_job takes the job off the character button and the open sheet", async () => {
     const user = await hidePages();
     await ok("people_remove_job", { id: "otto-brandt", job_id: "job-1" });
-    await show(user, "World");
-    await vi.waitFor(() => expect(sheet().queryByText(/^Printer/)).toBeNull());
     await show(user, "Notes");
     await vi.waitFor(() =>
       expect(meButton()).toHaveTextContent(/Otto Brandt$/),
     );
+    await show(user, "World");
+    await vi.waitFor(() => expect(sheet().queryByText(/^Printer/)).toBeNull());
   });
 });
 

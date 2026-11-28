@@ -9,7 +9,7 @@ import {
 import { MarkdownEditor } from "@/components/MarkdownEditor/MarkdownEditor";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
-import type { HiddenSave } from "@/lib/hiddenSave";
+import { type HiddenSave, type Ticket, takeTicket } from "@/lib/hiddenSave";
 import { openWebLink } from "@/lib/linksApi";
 import {
   type Entry,
@@ -59,11 +59,11 @@ type EditorMenuProps = {
   ref?: Ref<EditorMenuHandle>;
   // The selected note, relative to the notes folder.
   path: string | null;
-  // Opens another note, given its path.
-  onOpenNote?: (path: string) => void;
-  // Gets the open note's save while the Notes page is hidden, and tells a
-  // link when the page hid.
-  hiddenSave?: HiddenSave;
+  // Opens another note, given its path and the ticket the link click took.
+  onOpenNote?: (path: string, ticket: Ticket) => void;
+  // Notes' gate: gets the open note's save while the page is hidden, and
+  // gives the link click its ticket.
+  hiddenSave: HiddenSave;
 };
 
 export function EditorMenu({
@@ -106,7 +106,7 @@ export function EditorMenu({
     const target = linkedPath(path, href);
     // A link that resolves after Notes hid is dropped: the note that was
     // left stays open.
-    const visit = hiddenSave?.visits.current;
+    const ticket = takeTicket(hiddenSave);
     let found = false;
     try {
       found = target !== null && hasFile(await listNotes(), target);
@@ -114,7 +114,6 @@ export function EditorMenu({
       notify({ kind: "error", message: errorMessage(e) });
       return;
     }
-    if (hiddenSave && hiddenSave.visits.current !== visit) return;
     if (target === null || !found) {
       notify({ kind: "error", message: `Couldn't find “${href}”.` });
       return;
@@ -127,8 +126,7 @@ export function EditorMenu({
       });
       return;
     }
-    if (hiddenSave && hiddenSave.visits.current !== visit) return;
-    onOpenNote?.(target);
+    onOpenNote?.(target, ticket);
   };
 
   return (

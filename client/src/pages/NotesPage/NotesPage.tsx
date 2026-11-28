@@ -17,7 +17,7 @@ export function NotesPageActions({ notes }: { notes: NotesView }) {
     <NotesMenuActions
       folder={notes.folder}
       onChooseFolder={() => notes.notesMenu.current?.chooseFolder()}
-      onCreate={notes.create}
+      onCreate={(kind) => notes.create(kind, notes.ticket())}
     />
   );
 }
@@ -43,14 +43,14 @@ export function NotesPageRail({
       openNote={notes.openNote}
       setOpenNote={notes.setOpenNote}
       onOpenNote={notes.openFile}
-      visits={notes.hiddenSave.visits}
+      gate={notes.hiddenSave}
       beforeChooseFolder={notes.leaveCharacterEdit}
       // A pending edit is saved to the open note's old path first.
       saveOpenNote={notes.flush}
       me={me}
       gameDate={people.world?.gameDate}
       photoVersion={people.photoVersion}
-      onOpenMe={() => me && notes.openCharacter(me.id)}
+      onOpenMe={() => me && notes.openCharacter(me.id, notes.ticket())}
     />
   );
 }

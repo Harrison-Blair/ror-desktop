@@ -5,6 +5,7 @@ import styles from "@/components/MarkdownEditor/MarkdownEditor.module.css";
 import { EditorMenu } from "@/components/menus/EditorMenu/EditorMenu";
 import menuStyles from "@/components/menus/EditorMenu/EditorMenu.module.css";
 import { ToastProvider } from "@/components/Toast/Toast";
+import { newHiddenSave } from "@/lib/hiddenSave";
 import * as linksApi from "@/lib/linksApi";
 import * as notesApi from "@/lib/notesApi";
 
@@ -43,9 +44,10 @@ afterEach(() => {
 const settle = () => act(async () => {});
 
 async function open(path: string | null) {
+  const gate = newHiddenSave(true);
   const view = render(
     <ToastProvider>
-      <EditorMenu path={path} />
+      <EditorMenu path={path} hiddenSave={gate} />
     </ToastProvider>,
   );
   await settle();
@@ -54,7 +56,7 @@ async function open(path: string | null) {
     switchTo: async (next: string | null) => {
       view.rerender(
         <ToastProvider>
-          <EditorMenu path={next} />
+          <EditorMenu path={next} hiddenSave={gate} />
         </ToastProvider>,
       );
       await settle();
@@ -345,7 +347,11 @@ describe("EditorMenu links", () => {
     links.openWebLink.mockResolvedValue();
     render(
       <ToastProvider>
-        <EditorMenu path="Lore/b.md" onOpenNote={onOpenNote} />
+        <EditorMenu
+          path="Lore/b.md"
+          onOpenNote={onOpenNote}
+          hiddenSave={newHiddenSave(true)}
+        />
       </ToastProvider>,
     );
     await settle();
@@ -369,7 +375,7 @@ describe("EditorMenu links", () => {
 
   it("opens the note that a relative link names", async () => {
     await ctrlClick("note");
-    expect(onOpenNote).toHaveBeenCalledWith("My Notes/c.md");
+    expect(onOpenNote).toHaveBeenCalledWith("My Notes/c.md", 0);
     expect(links.openWebLink).not.toHaveBeenCalled();
   });
 

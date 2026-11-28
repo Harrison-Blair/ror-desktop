@@ -8,7 +8,12 @@ import { WorldSettings } from "./WorldSettings";
 // their DOM and state stay. The app shell keeps their state in useWorldPage.
 
 export function WorldPageRail({ world }: { world: WorldView }) {
-  return <WorldMenu section={world.section} onSelect={world.selectSection} />;
+  return (
+    <WorldMenu
+      section={world.section}
+      onSelect={(next) => world.selectSection(next, world.ticket())}
+    />
+  );
 }
 
 export function WorldPageMain({

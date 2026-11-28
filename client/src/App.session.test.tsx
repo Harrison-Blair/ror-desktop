@@ -1,5 +1,12 @@
 import { EditorView } from "@codemirror/view";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
@@ -855,6 +862,76 @@ describe("Round notes", () => {
     expect(
       screen.getByRole("button", { name: "Session", pressed: true }),
     ).toBeInTheDocument();
+    expect(await shownNote()).toBe("Strike");
+    expect(main().queryByRole("region", { name: "Now" })).toBeNull();
+  });
+
+  // Opens the interterm note with a running timer, types an edit whose save
+  // is held, and shows World.
+  const typeThenWorld = async () => {
+    withRounds(
+      roundFour({
+        clock: clock({ state: "running", runningSince: Date.now() - MIN }),
+      }),
+    );
+    const user = await openSession();
+    await user.click(
+      roundBox().getByRole("button", { name: "Open GM · Interterm note" }),
+    );
+    const release = holdNoteWrite();
+    await typeInNote("Strike");
+    await user.click(screen.getByRole("button", { name: "World" }));
+    return { user, release };
+  };
+  const pillButton = () =>
+    within(screen.getByRole("timer", { name: "Turn timer" })).getByRole(
+      "button",
+      { name: /open Session overview/ },
+    );
+
+  it("the timer pill shows Overview from another tab once the note is saved", async () => {
+    const { user, release } = await typeThenWorld();
+    await user.click(pillButton());
+    await release();
+
+    expect(await main().findByRole("region", { name: "Now" })).toBeVisible();
+    expect(session.notes.get("note-interterm-4")).toBe("Strike");
+  });
+
+  it("the timer pill shows no Overview when Session hides while the note saves", async () => {
+    const { user, release } = await typeThenWorld();
+    await user.click(pillButton());
+    await screen.findByRole("button", { name: "Session", pressed: true });
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await release();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
+    expect(await shownNote()).toBe("Strike");
+    expect(session.notes.get("note-interterm-4")).toBe("Strike");
+    expect(main().queryByRole("region", { name: "Now" })).toBeNull();
+  });
+
+  it("the timer pill shows no Overview when Notes is clicked before Session shows", async () => {
+    const { user, release } = await typeThenWorld();
+    const ticks = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    await act(async () => {
+      fireEvent.click(pillButton());
+      await ticks();
+      // The pill's switch hasn't rendered yet.
+      expect(
+        screen.getByRole("button", { name: "World", pressed: true }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+      await ticks();
+    });
+    expect(
+      screen.getByRole("button", { name: "Notes", pressed: true }),
+    ).toBeInTheDocument();
+    await release();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
     expect(await shownNote()).toBe("Strike");
     expect(main().queryByRole("region", { name: "Now" })).toBeNull();
   });

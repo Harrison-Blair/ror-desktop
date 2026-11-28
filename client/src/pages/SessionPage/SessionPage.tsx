@@ -33,7 +33,7 @@ export function SessionPageRail({ session }: { session: SessionView }) {
   return (
     <SessionMenu
       section={sectionOf(session.screen)}
-      onSelect={(section) => session.go({ kind: section })}
+      onSelect={(section) => session.go({ kind: section }, session.ticket())}
     />
   );
 }
@@ -70,7 +70,9 @@ export function SessionPageMain({
     ) ||
       runningNight(snapshot.nights) !== undefined);
   const now = useNow(ticking);
-  const { screen, go } = session;
+  const { screen } = session;
+  // Each call is a click, so it takes its ticket here.
+  const go = (next: SessionScreen) => session.go(next, session.ticket());
   const rounds = snapshot?.rounds ?? [];
   const characters = people.people?.characters;
   const setDateDirty = useCallback(

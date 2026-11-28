@@ -1,7 +1,13 @@
 import { useRef, useState } from "react";
 import type { RoundNoteHandle } from "@/components/menus/SessionMenu/RoundNote";
 import type { SessionSection } from "@/components/menus/SessionMenu/SessionMenu";
-import { useHiddenSave } from "@/lib/hiddenSave";
+import {
+  type HiddenSave,
+  isFresh,
+  type Ticket,
+  takeTicket,
+  useHiddenSave,
+} from "@/lib/hiddenSave";
 
 export type SessionPageOptions = {
   // True while the Session tab is shown and Settings is closed.
@@ -50,7 +56,9 @@ export type SessionPage = {
   // Saves the open note's pending edit. Resolves false when the save failed.
   flush: () => Promise<boolean>;
   // Shows Overview the next time Session is shown.
-  showOverview: () => void;
+  showOverview: (ticket: Ticket) => void;
+  // Session's gate, for tickets.
+  gate: HiddenSave;
   view: SessionView;
 };
 
@@ -61,7 +69,8 @@ export function useSessionPage(options: SessionPageOptions): SessionPage {
   return {
     leave: view.leave,
     flush: view.flush,
-    showOverview: () => view.setScreen({ kind: "overview" }),
+    showOverview: view.showOverview,
+    gate: view.hiddenSave,
     view,
   };
 }
@@ -91,19 +100,18 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
 
   // Shows another screen of Session, leaving the shown one first. A note
   // that can't be saved stays open.
-  // A click is dropped if Session hid while the note saved.
-  const go = async (next: SessionScreen) => {
-    const visit = hiddenSave.visits.current;
-    if (!(await flush())) return;
-    if (hiddenSave.visits.current !== visit) return;
-    if (!(await leave())) return;
-    setScreen(next);
+  const go = async (next: SessionScreen, ticket: Ticket) => {
+    if (!(await flush()) || !(await leave())) return;
+    if (isFresh(hiddenSave, ticket)) setScreen(next);
   };
 
   return {
     screen,
-    setScreen,
     go,
+    showOverview: (ticket: Ticket) => {
+      if (isFresh(hiddenSave, ticket)) setScreen({ kind: "overview" });
+    },
+    ticket: () => takeTicket(hiddenSave),
     note,
     hiddenSave,
     overviewVersion,

@@ -29,6 +29,7 @@ import { SidePanel } from "@/components/panels/SidePanel/SidePanel";
 import { Rail, type RailItem } from "@/components/Rail/Rail";
 import { TimerPill } from "@/components/TimerPill/TimerPill";
 import type { DiceResult } from "@/lib/dice";
+import { type Ticket, takeTicket, ticketAfterShow } from "@/lib/hiddenSave";
 import {
   NotesPageActions,
   NotesPageMain,
@@ -119,13 +120,14 @@ export function AppShell() {
       notesFolder: () => notes.folder ?? null,
       openNote: () => notes.openNote,
       flushOpenNote: notes.flush,
-      showNote: notes.showNote,
+      // A chat tool moves a hidden page on purpose, so it takes a new ticket.
+      showNote: (path) => notes.showNote(path, takeTicket(notes.gate)),
       pathChanged: notes.pathChanged,
       addRoll: (result) => addRoll(result),
       // From the Notes tab or another person's form too, so the form asks
       // first.
       showPerson: async (id) =>
-        (await leavePersonForms()) && showTab("world", id),
+        (await leavePersonForms()) && (await showTab("world", id)) !== null,
       peopleChanged: () => reloadPeople(),
     },
   });
@@ -214,12 +216,24 @@ export function AppShell() {
   // Shows a tab, and on World the sheet of `personId` when given. The tab
   // shows at once; the open notes' edits are saved and the data reloads
   // after the switch. A failed save shows a toast and keeps the editor's text.
-  // Resolves false when the tab wasn't shown.
-  const showTab = async (id: string, personId?: string) => {
+  // Resolves to a ticket for a move in the shown tab, or null when the tab
+  // wasn't shown.
+  const showTab = async (
+    id: string,
+    personId?: string,
+  ): Promise<Ticket | null> => {
     const click = ++railClicks.current;
-    if (!(await leavePersonForms())) return false;
-    if (click !== railClicks.current) return false;
-    if (personId !== undefined) world.openPerson(personId);
+    if (!(await leavePersonForms())) return null;
+    if (click !== railClicks.current) return null;
+    if (personId !== undefined)
+      world.openPerson(personId, takeTicket(world.gate));
+    const gate = {
+      notes: notes.gate,
+      world: world.gate,
+      session: session.gate,
+    }[id];
+    // Taken before the switch renders, so it counts the show.
+    const ticket = gate ? ticketAfterShow(gate) : null;
     setSettings(null);
     setActiveId(id);
     setRailPanelOpen(true);
@@ -232,7 +246,7 @@ export function AppShell() {
     // Notes and World hide the round note.
     if (id !== "session") session.flush();
     if (id === "session") table.reload();
-    return true;
+    return ticket;
   };
 
   // A page keeps its views, with their DOM and state, while it is hidden.
@@ -296,9 +310,11 @@ export function AppShell() {
           <TimerPill
             table={table}
             onOpen={async () => {
-              // A round note that can't be saved stays open.
-              if ((await showTab("session")) && (await session.flush())) {
-                session.showOverview();
+              // A round note that can't be saved stays open. Overview is
+              // dropped if Session hid while the note saved.
+              const ticket = await showTab("session");
+              if (ticket !== null && (await session.flush())) {
+                session.showOverview(ticket);
               }
             }}
           />
