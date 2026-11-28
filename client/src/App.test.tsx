@@ -18,7 +18,13 @@ vi.mock("@/lib/notesApi", () => ({
   listNotes: async () => notesList,
   onNotesChanged: async () => () => {},
   getNotesFolder: async () => ({ path: "/notes", missing: null }),
-  readNote: async (path: string) => disk[path] ?? `# ${path}`,
+  readNote: async (path: string) => {
+    if (failedReads > 0) {
+      failedReads--;
+      throw { code: "io", message: "Busy." };
+    }
+    return disk[path] ?? `# ${path}`;
+  },
   writeNote: async (path: string, text: string) => {
     await slowWrite;
     if (diskFull) throw { code: "io", message: "Disk full." };
@@ -47,6 +53,8 @@ let disk: Record<string, string> = {};
 // The texts in the folder that the picker switches to.
 let otherDisk: Record<string, string> = {};
 let diskFull = false;
+// The next reads that fail.
+let failedReads = 0;
 // A write waits for this.
 let slowWrite: Promise<void> | undefined;
 beforeEach(() => {
@@ -56,6 +64,7 @@ beforeEach(() => {
   disk = {};
   otherDisk = {};
   diskFull = false;
+  failedReads = 0;
 });
 
 const moveOnDisk = (from: string, to: string) => {
@@ -432,6 +441,27 @@ describe("App frame", () => {
       expect(await shownText("Ada.md")).toBe("Hello!");
       await user.click(screen.getByRole("button", { name: "World" }));
       await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
+    });
+
+    it("a note that couldn't be opened opens on return to Notes", async () => {
+      notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
+      failedReads = 1;
+      const user = renderApp();
+      await user.click(
+        (await screen.findByRole("treeitem", { name: "Ada.md" }))
+          .firstElementChild as HTMLElement,
+      );
+      expect(
+        await screen.findByText("This note couldn't be opened."),
+      ).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "World" }));
+      await user.click(screen.getByRole("button", { name: "Notes" }));
+
+      expect(await shownText("Ada.md")).toBe("Hello");
+      expect(
+        screen.queryByText("This note couldn't be opened."),
+      ).not.toBeInTheDocument();
     });
 
     it("shows World before a slow save of the open note ends", async () => {

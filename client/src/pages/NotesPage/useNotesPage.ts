@@ -4,6 +4,7 @@ import type { EditorMenuHandle } from "@/components/menus/EditorMenu/EditorMenu"
 import type { NotesMenuHandle } from "@/components/menus/NotesMenu/NotesMenu";
 import type { PeopleView } from "@/components/menus/PeopleMenu/PeopleMenu";
 import { useToast } from "@/components/Toast/Toast";
+import { useHiddenSave } from "@/lib/hiddenSave";
 import { getNotesFolder } from "@/lib/notesApi";
 
 export type NotesPageOptions = {
@@ -51,6 +52,7 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
   const notify = useToast();
   const notesMenu = useRef<NotesMenuHandle>(null);
   const editorMenu = useRef<EditorMenuHandle>(null);
+  const hiddenSave = useHiddenSave(active);
   const [folder, setFolder] = useState<string>();
   // Stops StrictMode from asking twice for the startup folder.
   const askedFolder = useRef(false);
@@ -91,7 +93,10 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
     setCharacterView({ screen: "list" });
   }, []);
 
-  const flush = () => editorMenu.current?.flush() ?? Promise.resolve(true);
+  const flush = () =>
+    editorMenu.current?.flush() ??
+    hiddenSave.save.current?.() ??
+    Promise.resolve(true);
 
   // The character form follows the same discard rule as World. After
   // leaving, the next character-button click starts at its sheet again.
@@ -165,6 +170,7 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
   return {
     notesMenu,
     editorMenu,
+    hiddenSave,
     folder,
     pickFolder,
     expanded,

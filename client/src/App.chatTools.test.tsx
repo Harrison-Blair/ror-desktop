@@ -164,6 +164,67 @@ describe("chat tools in the app", () => {
     expect(disk.get("Ogres.md")).toBe("Ogres eat goats.");
   });
 
+  it("a hidden note whose edit can't be saved stops notes_open, and keeps the edit", async () => {
+    disk.set("Other.md", "Other");
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    notes.writeNote.mockRejectedValue({ message: "Disk full." });
+    typeInNote("Ogres.md", " And sheep.");
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    const output = await runTool("notes_open", { path: "Other.md" });
+
+    expect(output?.isError).toBe(true);
+    expect(output?.content).toContain(
+      `The user's unsaved edit to "Ogres.md" couldn't be saved`,
+    );
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    const box = await screen.findByRole("textbox", { name: "Ogres.md" });
+    expect(EditorView.findFromDOM(box)?.state.doc.toString()).toBe(
+      "Ogres eat goats. And sheep.",
+    );
+  });
+
+  it("a hidden note's running save ends before a chat edit of that note", async () => {
+    // A failed write set by an earlier test stays on the mock.
+    notes.writeNote.mockImplementation(async (path, text) => {
+      disk.set(path, text);
+    });
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    notes.writeNote.mockImplementationOnce(async (path, text) => {
+      await held;
+      disk.set(path, text);
+    });
+    typeInNote("Ogres.md", " And sheep.");
+    await user.click(screen.getByRole("button", { name: "World" }));
+    const results = chat.sendToolResult.mock.calls.length;
+
+    const output = runTool("notes_edit", {
+      path: "Ogres.md",
+      old_text: "goats",
+      new_text: "cabbages",
+    });
+    // The tool waits for the editor's write.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(chat.sendToolResult).toHaveBeenCalledTimes(results);
+    await act(async () => release());
+
+    expect(await output).toEqual({
+      content: 'Edited "Ogres.md".',
+      isError: false,
+    });
+    expect(disk.get("Ogres.md")).toBe("Ogres eat cabbages. And sheep.");
+  });
+
   it("renaming the open note keeps it open under its new name", async () => {
     await startTurn();
     await runTool("notes_open", { path: "Ogres.md" });

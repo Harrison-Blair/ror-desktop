@@ -87,6 +87,7 @@ export function NotesPageMain({
   return (
     <EditorMenu
       ref={notes.editorMenu}
+      hiddenSave={notes.hiddenSave}
       path={notes.openNote}
       onOpenNote={notes.followLink}
     />

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { RoundNoteHandle } from "@/components/menus/SessionMenu/RoundNote";
 import type { SessionSection } from "@/components/menus/SessionMenu/SessionMenu";
+import { useHiddenSave } from "@/lib/hiddenSave";
 
 export type SessionPageOptions = {
   // True while the Session tab is shown and Settings is closed.
@@ -72,8 +73,12 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
   const formDirty = useRef(false);
   // The open note, so its pending edit is saved before it closes.
   const note = useRef<RoundNoteHandle>(null);
+  const hiddenSave = useHiddenSave(active);
 
-  const flush = () => note.current?.flush() ?? Promise.resolve(true);
+  const flush = () =>
+    note.current?.flush() ??
+    hiddenSave.save.current?.() ??
+    Promise.resolve(true);
 
   const leave = async () => {
     if (!active) return true;
@@ -97,6 +102,7 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
     setScreen,
     go,
     note,
+    hiddenSave,
     overviewVersion,
     setFormDirty: (dirty: boolean) => {
       formDirty.current = dirty;

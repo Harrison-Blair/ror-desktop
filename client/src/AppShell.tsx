@@ -292,7 +292,10 @@ export function AppShell() {
           <TimerPill
             table={table}
             onOpen={async () => {
-              if (await showTab("session")) session.showOverview();
+              // A round note that can't be saved stays open.
+              if ((await showTab("session")) && (await session.flush())) {
+                session.showOverview();
+              }
             }}
           />
         }

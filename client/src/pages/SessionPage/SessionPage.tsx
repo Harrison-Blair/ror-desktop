@@ -118,6 +118,7 @@ export function SessionPageMain({
         <RoundNote
           key={screen.noteId}
           ref={session.note}
+          hiddenSave={session.hiddenSave}
           noteId={screen.noteId}
           title={screen.title}
           subtitle={screen.subtitle}

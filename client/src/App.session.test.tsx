@@ -781,6 +781,84 @@ describe("Round notes", () => {
     expect(await shownNote()).toBe("Strike");
   });
 
+  it("a read on return can't replace text typed while it ran", async () => {
+    const user = await openInterterm();
+    await shownNote();
+    await user.click(screen.getByRole("button", { name: "World" }));
+    let releaseRead = (_text: string) => {};
+    sessionApi.readRoundNote.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseRead = resolve;
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    const releaseWrite = holdNoteWrite();
+    await typeInNote("New plans");
+    // The autosave runs, so no edit is pending when the old read ends.
+    await waitFor(
+      () =>
+        expect(sessionApi.writeRoundNote).toHaveBeenCalledWith(
+          "note-interterm-4",
+          "New plans",
+        ),
+      { timeout: 2000 },
+    );
+
+    await releaseWrite();
+    await waitFor(() =>
+      expect(session.notes.get("note-interterm-4")).toBe("New plans"),
+    );
+    // The old read ends after the save.
+    await act(async () => releaseRead(""));
+    expect(await shownNote()).toBe("New plans");
+  });
+
+  it("the timer pill keeps a hidden note open while its edit can't be saved", async () => {
+    withRounds(
+      roundFour({
+        clock: clock({ state: "running", runningSince: Date.now() - MIN }),
+      }),
+    );
+    const user = await openSession();
+    await user.click(
+      roundBox().getByRole("button", { name: "Open GM · Interterm note" }),
+    );
+    await typeInNote("Strike");
+    sessionApi.writeRoundNote.mockRejectedValue("Disk full.");
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    await user.click(
+      within(screen.getByRole("timer", { name: "Turn timer" })).getByRole(
+        "button",
+        { name: /open Session overview/ },
+      ),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Session", pressed: true }),
+    ).toBeInTheDocument();
+    expect(await shownNote()).toBe("Strike");
+    expect(main().queryByRole("region", { name: "Now" })).toBeNull();
+  });
+
+  it("a note that couldn't be opened opens on return", async () => {
+    session.notes.set("note-interterm-4", "The strike spreads.");
+    sessionApi.readRoundNote.mockRejectedValueOnce("Busy.");
+    const user = await openInterterm();
+    expect(
+      await main().findByText("This note couldn't be opened."),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
+    expect(await shownNote()).toBe("The strike spreads.");
+    expect(
+      main().queryByText("This note couldn't be opened."),
+    ).not.toBeInTheDocument();
+  });
+
   it("Read whole round shows every note in turn order", async () => {
     withRounds(roundFour());
     session.notes.set("note-ana", "Ana *went first*.");
