@@ -176,6 +176,8 @@ export function FileTree({
   // A row to focus once it is rendered, if focus would otherwise be lost.
   const pendingFocus = useRef<string | null>(null);
   const suppressClick = useRef(false);
+  // The entries that the name box and focus were last checked against.
+  const checked = useRef<TreeEntry[]>(undefined);
 
   const setEditing = (value: Editing | null) => {
     editingRef.current = value;
@@ -187,7 +189,11 @@ export function FileTree({
     setEditing(value);
   };
 
+  // Only new entries count, not a run again over the same entries on
+  // return from a hidden tab.
   useEffect(() => {
+    if (entries === checked.current) return;
+    checked.current = entries;
     const paths = entriesByPath(entries);
     // An edit whose row or target folder is gone can never be saved.
     const edit = editingRef.current;

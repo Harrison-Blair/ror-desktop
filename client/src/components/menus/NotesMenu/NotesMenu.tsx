@@ -152,6 +152,9 @@ export function NotesMenu({
   const notify = useToast();
   const [entries, setEntries] = useState<TreeEntry[]>();
   const loadId = useRef(0);
+  // The file list that the selection and open note were last checked
+  // against.
+  const checked = useRef<TreeEntry[]>(undefined);
   const tree = useRef<FileTreeHandle>(null);
   // Stops a second pick from starting while one is open.
   const picking = useRef(false);
@@ -228,9 +231,13 @@ export function NotesMenu({
   );
 
   // Runs after the render so that the tree has already moved the selection
-  // and open folders of a renamed or moved entry to its new path.
+  // and open folders of a renamed or moved entry to its new path. Only a new
+  // file list counts: on return from a hidden tab the effect runs again
+  // over the list from before the hide, which a chat rename can have made
+  // out of date.
   useEffect(() => {
-    if (!entries) return;
+    if (!entries || entries === checked.current) return;
+    checked.current = entries;
     const paths = pathsOf(entries);
     setExpanded((prev) => new Set([...prev].filter((p) => paths.has(p))));
     setSelected((path) => (path !== null && paths.has(path) ? path : null));

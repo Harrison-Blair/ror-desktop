@@ -13,3 +13,11 @@ The chat panel agent uses app features only through the tool registry (`client/s
 - Register each approved tool next to its feature, and add it to the feature's `tools` in `client/src/lib/chat/features.ts`. Add one line about the feature to the agent's system prompt: the feature's `summary` in the same file.
 - Flag a tool `write` if it changes user data. Flag all other tools `read`.
 - Add tests for each new tool. Test the permission gate (`client/src/lib/chat/gate.ts`) for `write` tools.
+
+# Hidden pages
+
+The pages in `client/src/AppShell.tsx` stay mounted in React `<Activity>`. A hidden page keeps its state. Its effects stop when it hides and run again when it shows, over the state kept from before the hide. Chat tools can change notes and round notes while the page is hidden.
+
+- Do not let an effect act on state kept from before a hide. Do not prune, overwrite or reset with it. For example, prune only when a new list arrives, and drop a read that an edit overtook.
+- Do not reach an imperative ref (`useImperativeHandle`) from outside the page while it can be hidden. Activity detaches it. Give the page another path, such as `client/src/lib/hiddenSave.ts` for a pending save.
+- For each new effect of this kind, add a test in `client/src/App.chatTools.test.tsx`: hide the page, run the chat tools, show the page, and check what the user sees.

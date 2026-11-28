@@ -9,32 +9,88 @@ import type { ToolCall } from "@/lib/chat/gate";
 import * as notesApi from "@/lib/notesApi";
 import * as webApi from "@/lib/webApi";
 import { character, resetPeople, store } from "@/test/fakePeople";
+import { night, resetSession, session } from "@/test/fakeSession";
 
-// The real tools run against a fake disk of note texts by path.
+// The real tools run against a fake disk of note texts by path, and of
+// folders.
 let disk: Map<string, string>;
-vi.mock("@/lib/notesApi", () => ({
-  getNotesFolder: async () => ({ path: "/notes", missing: null }),
-  listNotes: vi.fn(async () =>
-    [...disk.keys()].map((path) => ({ kind: "file", name: path, path })),
-  ),
-  onNotesChanged: async () => () => {},
-  readNote: vi.fn(async (path: string) => {
-    const text = disk.get(path);
-    if (text === undefined) throw { message: `“${path}” no longer exists.` };
-    return text;
-  }),
-  writeNote: vi.fn(async (path: string, text: string) => {
-    disk.set(path, text);
-  }),
-  renameEntry: vi.fn(async (path: string, newName: string) => {
-    disk.set(newName, disk.get(path) ?? "");
-    disk.delete(path);
-    return newName;
-  }),
-}));
+let dirs: Set<string>;
+vi.mock("@/lib/notesApi", () => {
+  const parentOf = (path: string) =>
+    path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  const join = (parent: string, name: string) =>
+    parent === "" ? name : `${parent}/${name}`;
+  const under = (path: string, from: string) =>
+    path === from || path.startsWith(`${from}/`);
+  const entries = (parent: string): unknown[] => [
+    ...[...dirs]
+      .filter((dir) => parentOf(dir) === parent)
+      .map((path) => ({
+        kind: "folder",
+        name: path.slice(path.lastIndexOf("/") + 1),
+        path,
+        children: entries(path),
+      })),
+    ...[...disk.keys()]
+      .filter((file) => parentOf(file) === parent)
+      .map((path) => ({
+        kind: "file",
+        name: path.slice(path.lastIndexOf("/") + 1),
+        path,
+      })),
+  ];
+  // Moves a file or folder, and all below it.
+  const relocate = (from: string, to: string) => {
+    for (const [path, text] of [...disk]) {
+      if (!under(path, from)) continue;
+      disk.delete(path);
+      disk.set(to + path.slice(from.length), text);
+    }
+    for (const dir of [...dirs]) {
+      if (!under(dir, from)) continue;
+      dirs.delete(dir);
+      dirs.add(to + dir.slice(from.length));
+    }
+    return to;
+  };
+  return {
+    getNotesFolder: async () => ({ path: "/notes", missing: null }),
+    listNotes: vi.fn(async () => entries("")),
+    onNotesChanged: async () => () => {},
+    readNote: vi.fn(async (path: string) => {
+      const text = disk.get(path);
+      if (text === undefined) throw { message: `“${path}” no longer exists.` };
+      return text;
+    }),
+    writeNote: vi.fn(async (path: string, text: string) => {
+      disk.set(path, text);
+    }),
+    createEntry: vi.fn(async (parent: string, kind: string, name: string) => {
+      const path = join(parent, name);
+      if (kind === "folder") dirs.add(path);
+      else disk.set(path, "");
+      return path;
+    }),
+    renameEntry: vi.fn(async (path: string, newName: string) =>
+      relocate(path, join(parentOf(path), newName)),
+    ),
+    moveEntry: vi.fn(async (path: string, newParent: string) =>
+      relocate(path, join(newParent, path.slice(path.lastIndexOf("/") + 1))),
+    ),
+    deleteEntry: vi.fn(async (path: string) => {
+      for (const file of [...disk.keys()])
+        if (under(file, path)) disk.delete(file);
+      for (const dir of [...dirs]) if (under(dir, path)) dirs.delete(dir);
+    }),
+  };
+});
 
 vi.mock("@/lib/peopleApi", async () =>
   (await import("@/test/fakePeople")).mockModule(),
+);
+
+vi.mock("@/lib/sessionApi", async () =>
+  (await import("@/test/fakeSession")).mockModule(),
 );
 
 vi.mock("@/lib/webApi", () => ({ webSearch: vi.fn(), webFetch: vi.fn() }));
@@ -69,7 +125,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   turn = null;
   disk = new Map([["Ogres.md", "Ogres eat goats."]]);
+  dirs = new Set();
   resetPeople();
+  resetSession();
   store.characters = [character("Otto Brandt", { birthDate: "1904-01-21" })];
 });
 
@@ -394,5 +452,177 @@ describe("people tools in the app", () => {
     expect(
       await main().findByRole("heading", { name: /^Otto Brandt/ }),
     ).toBeInTheDocument();
+  });
+});
+
+// Each chat tool that changes notes or the open note runs while the page is
+// hidden. Showing the page again must show the result: Activity keeps the
+// page's state from before the hide, and its effects run again over it.
+describe("chat tools while Notes is hidden", () => {
+  const text = (name: string) =>
+    EditorView.findFromDOM(
+      screen.getByRole("textbox", { name }),
+    )?.state.doc.toString();
+  const tree = () =>
+    within(screen.getByRole("tree", { name: "Notes" }))
+      .getAllByRole("treeitem")
+      .map(
+        (item) =>
+          `${item.getAttribute("aria-level")} ${item.getAttribute("aria-label")}${item.getAttribute("aria-selected") === "true" ? " (selected)" : ""}`,
+      );
+  // Opens Ogres.md, optionally types in it, then shows World.
+  const hideNotes = async (typed?: string) => {
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    if (typed !== undefined) typeInNote("Ogres.md", typed);
+    await user.click(screen.getByRole("button", { name: "World" }));
+    expect(screen.queryByRole("tree", { name: "Notes" })).toBeNull();
+    return user;
+  };
+  const showNotes = (user: UserEvent) =>
+    user.click(screen.getByRole("button", { name: "Notes" }));
+  const ok = (content: string) => ({ content, isError: false });
+
+  it("notes_open opens the other note", async () => {
+    disk.set("Other.md", "Other");
+    const user = await hideNotes();
+    expect(await runTool("notes_open", { path: "Other.md" })).toEqual(
+      ok('Opened "Other.md".'),
+    );
+    await showNotes(user);
+    await screen.findByRole("textbox", { name: "Other.md" });
+    expect(text("Other.md")).toBe("Other");
+    expect(screen.queryByRole("textbox", { name: "Ogres.md" })).toBeNull();
+    await vi.waitFor(() =>
+      expect(tree()).toEqual(["1 Ogres.md", "1 Other.md (selected)"]),
+    );
+  });
+
+  it("notes_create adds the note and its folder, and keeps the open note", async () => {
+    const user = await hideNotes(" And sheep.");
+    expect(
+      await runTool("notes_create", { path: "Lore/Hill.md", text: "Dark." }),
+    ).toEqual(ok('Created "Lore/Hill.md".'));
+    await showNotes(user);
+    await vi.waitFor(() =>
+      expect(tree()).toEqual(["1 Lore", "1 Ogres.md (selected)"]),
+    );
+    expect(text("Ogres.md")).toBe("Ogres eat goats. And sheep.");
+    expect(disk.get("Ogres.md")).toBe("Ogres eat goats. And sheep.");
+    expect(disk.get("Lore/Hill.md")).toBe("Dark.");
+  });
+
+  it("notes_rename keeps the note open under its new name, with the edit", async () => {
+    const user = await hideNotes(" And sheep.");
+    expect(
+      await runTool("notes_rename", {
+        path: "Ogres.md",
+        new_name: "Trolls.md",
+      }),
+    ).toEqual(ok('Renamed "Ogres.md" to "Trolls.md".'));
+    await showNotes(user);
+    expect(
+      await screen.findByRole("textbox", { name: "Trolls.md" }),
+    ).toBeVisible();
+    expect(text("Trolls.md")).toBe("Ogres eat goats. And sheep.");
+    await vi.waitFor(() => expect(tree()).toEqual(["1 Trolls.md (selected)"]));
+    expect([...disk]).toEqual([["Trolls.md", "Ogres eat goats. And sheep."]]);
+  });
+
+  it("notes_move keeps the note open in its new folder, with the edit", async () => {
+    dirs.add("Lore");
+    const user = await hideNotes(" And sheep.");
+    expect(
+      await runTool("notes_move", { path: "Ogres.md", new_parent: "Lore" }),
+    ).toEqual(ok('Moved "Ogres.md" to "Lore/Ogres.md".'));
+    await showNotes(user);
+    expect(
+      await screen.findByRole("textbox", { name: "Ogres.md" }),
+    ).toBeVisible();
+    expect(text("Ogres.md")).toBe("Ogres eat goats. And sheep.");
+    await vi.waitFor(() => expect(tree()).toEqual(["1 Lore"]));
+    await user.click(
+      within(screen.getByRole("treeitem", { name: "Lore" })).getByText("Lore"),
+    );
+    await vi.waitFor(() =>
+      expect(tree()).toEqual(["1 Lore (selected)", "2 Ogres.md"]),
+    );
+    expect([...disk]).toEqual([
+      ["Lore/Ogres.md", "Ogres eat goats. And sheep."],
+    ]);
+  });
+
+  it("notes_delete closes the note and takes it out of the tree", async () => {
+    disk.set("Other.md", "Other");
+    const user = await hideNotes();
+    expect(await runTool("notes_delete", { path: "Ogres.md" })).toEqual(
+      ok('Moved "Ogres.md" to the trash.'),
+    );
+    await showNotes(user);
+    expect(await screen.findByText("No note open")).toBeVisible();
+    await vi.waitFor(() => expect(tree()).toEqual(["1 Other.md"]));
+  });
+
+  it("notes_edit shows its change together with the user's edit", async () => {
+    const user = await hideNotes(" And sheep.");
+    expect(
+      await runTool("notes_edit", {
+        path: "Ogres.md",
+        old_text: "goats",
+        new_text: "cabbages",
+      }),
+    ).toEqual(ok('Edited "Ogres.md".'));
+    await showNotes(user);
+    await vi.waitFor(() =>
+      expect(text("Ogres.md")).toBe("Ogres eat cabbages. And sheep."),
+    );
+    expect(tree()).toEqual(["1 Ogres.md (selected)"]);
+  });
+
+  it("notes_write shows the new text", async () => {
+    const user = await hideNotes(" And sheep.");
+    expect(await runTool("notes_read", { path: "Ogres.md" })).toEqual(
+      ok("Ogres eat goats. And sheep."),
+    );
+    expect(
+      await runTool("notes_write", { path: "Ogres.md", text: "Trolls only." }),
+    ).toEqual(ok('Replaced the text of "Ogres.md".'));
+    await showNotes(user);
+    await vi.waitFor(() => expect(text("Ogres.md")).toBe("Trolls only."));
+    expect(tree()).toEqual(["1 Ogres.md (selected)"]);
+  });
+});
+
+describe("chat tools while Session is hidden", () => {
+  it("write_recap shows the new recap in the open recap", async () => {
+    session.snapshot.nights = [night(9)];
+    session.notes.set("recap-9", "Old.");
+    const user = await startTurn(async (user) => {
+      await user.click(screen.getByRole("button", { name: "Session" }));
+      await user.click(await screen.findByRole("button", { name: "Sessions" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Session 9 recap" }),
+      );
+    });
+    await screen.findByRole("textbox", { name: "Session 9 recap" });
+    typeInNote("Session 9 recap", " Typed.");
+    await user.click(screen.getByRole("button", { name: "World" }));
+    // Hiding saves the typing.
+    await vi.waitFor(() =>
+      expect(session.notes.get("recap-9")).toBe("Old. Typed."),
+    );
+
+    expect(
+      await runTool("write_recap", { session: 9, text: "New recap." }),
+    ).toEqual({ content: "Replaced the recap of session 9.", isError: false });
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    const box = await screen.findByRole("textbox", { name: "Session 9 recap" });
+    await vi.waitFor(() =>
+      expect(EditorView.findFromDOM(box)?.state.doc.toString()).toBe(
+        "New recap.",
+      ),
+    );
+    expect(session.notes.get("recap-9")).toBe("New recap.");
   });
 });
