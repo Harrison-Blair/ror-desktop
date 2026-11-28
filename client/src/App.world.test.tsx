@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import App from "@/App";
 import confirmStyles from "@/components/ConfirmDialog/ConfirmDialog.module.css";
 import styles from "@/components/menus/PeopleMenu/PeopleMenu.module.css";
@@ -2025,9 +2025,14 @@ describe("Photos, loading and coming back to World", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    api.listPeople.mockImplementationOnce(async () => {
+    // Opening World loads again and cancels the first load, so every load
+    // is held.
+    api.listPeople.mockImplementation(async () => {
       await held;
       return real();
+    });
+    onTestFinished(() => {
+      api.listPeople.mockImplementation(real);
     });
     render(<App />);
     const user = userEvent.setup();

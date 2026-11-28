@@ -41,12 +41,16 @@ export function usePeople(): PeopleData {
   });
   const [photoVersion, setPhotoVersion] = useState(0);
 
-  // Resolves when both loads end. A newer reload cancels an older one.
+  // Resolves when both loads end. A newer reload cancels an older one,
+  // also the first load: invalidating alone reuses a load that has no data
+  // yet, which can be from before a write.
   const reload = useCallback(async () => {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: ["people"] }),
-      client.invalidateQueries({ queryKey: ["world"] }),
-    ]);
+    await Promise.all(
+      [["people"], ["world"]].map(async (queryKey) => {
+        await client.cancelQueries({ queryKey });
+        await client.invalidateQueries({ queryKey });
+      }),
+    );
   }, [client]);
 
   const setWorld = useCallback(

@@ -7,6 +7,7 @@ import type { ChatEvent, Send } from "@/lib/chat/chatApi";
 import * as chatApi from "@/lib/chat/chatApi";
 import type { ToolCall } from "@/lib/chat/gate";
 import * as notesApi from "@/lib/notesApi";
+import * as peopleApi from "@/lib/peopleApi";
 import * as webApi from "@/lib/webApi";
 import { character, resetPeople, store } from "@/test/fakePeople";
 import { night, resetSession, session } from "@/test/fakeSession";
@@ -278,6 +279,37 @@ describe("chat tools in the app", () => {
       isError: false,
     });
     expect(disk.get("Ogres.md")).toBe("Ogres eat cabbages. And sheep.");
+  });
+
+  it("a person made by chat during the first people read shows in World", async () => {
+    let release = () => {};
+    const before = structuredClone({
+      characters: store.characters,
+      meId: store.meId,
+    });
+    vi.mocked(peopleApi.listPeople).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(before as never);
+        }),
+    );
+    const user = await startTurn();
+    expect((await runTool("people_create", { name: "Ada Lee" }))?.isError).toBe(
+      false,
+    );
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await act(async () => release());
+
+    expect(
+      await within(screen.getByRole("main")).findByRole("button", {
+        name: /^Ada Lee/,
+      }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("main")).getByRole("button", {
+        name: /^Otto Brandt/,
+      }),
+    ).toBeVisible();
   });
 
   it("renaming the open note keeps it open under its new name", async () => {
