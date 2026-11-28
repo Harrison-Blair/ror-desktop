@@ -152,6 +152,9 @@ export function NotesMenu({
   const notify = useToast();
   const [entries, setEntries] = useState<TreeEntry[]>();
   const loadId = useRef(0);
+  // False while the page is hidden. A list read then can be older than a
+  // chat rename, so it is dropped, and showing the page reads it again.
+  const live = useRef(false);
   // The file list that the selection and open note were last checked
   // against.
   const checked = useRef<TreeEntry[]>(undefined);
@@ -179,14 +182,16 @@ export function NotesMenu({
       notify({ kind: "error", message: errorMessage(e) });
       return;
     }
-    if (id !== loadId.current) return;
+    if (id !== loadId.current || !live.current) return;
     setEntries(toTree(list));
   }, [notify]);
 
   useEffect(() => {
+    live.current = true;
     load();
     const unlisten = onNotesChanged(load);
     return () => {
+      live.current = false;
       unlisten.then((stop) => stop());
     };
   }, [load]);

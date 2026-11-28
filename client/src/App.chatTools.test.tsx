@@ -594,6 +594,55 @@ describe("chat tools while Notes is hidden", () => {
   });
 });
 
+describe("a file list read before Notes hides", () => {
+  // Shows Notes once more and hides it while that list read is held.
+  it.each([
+    ["notes_rename", { path: "Ogres.md", new_name: "Trolls.md" }, "Trolls.md"],
+    ["notes_move", { path: "Ogres.md", new_parent: "Lore" }, "Lore/Ogres.md"],
+  ] as const)(
+    "can't close a note that %s changed while hidden",
+    async (tool, args, to) => {
+      dirs.add("Lore");
+      const user = await startTurn();
+      await runTool("notes_open", { path: "Ogres.md" });
+      await screen.findByRole("textbox", { name: "Ogres.md" });
+      await user.click(screen.getByRole("button", { name: "World" }));
+      let releaseOld = () => {};
+      const before = await notes.listNotes();
+      notes.listNotes.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseOld = () => resolve(before);
+          }),
+      );
+      await user.click(screen.getByRole("button", { name: "Notes" }));
+      await user.click(screen.getByRole("button", { name: "World" }));
+
+      expect((await runTool(tool, args))?.isError).toBe(false);
+      await act(async () => releaseOld());
+      let releaseNew = () => {};
+      const held = new Promise<void>((resolve) => {
+        releaseNew = resolve;
+      });
+      notes.listNotes.mockImplementationOnce(async () => {
+        await held;
+        return (await notes.listNotes()) as never;
+      });
+      await user.click(screen.getByRole("button", { name: "Notes" }));
+      await act(async () => releaseNew());
+
+      const box = await screen.findByRole("textbox", {
+        name: to.slice(to.lastIndexOf("/") + 1),
+      });
+      expect(box).toBeVisible();
+      expect(EditorView.findFromDOM(box)?.state.doc.toString()).toBe(
+        "Ogres eat goats.",
+      );
+      expect(disk.get(to)).toBe("Ogres eat goats.");
+    },
+  );
+});
+
 describe("chat tools while Session is hidden", () => {
   it("write_recap shows the new recap in the open recap", async () => {
     session.snapshot.nights = [night(9)];

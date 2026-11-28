@@ -19,5 +19,6 @@ The chat panel agent uses app features only through the tool registry (`client/s
 The pages in `client/src/AppShell.tsx` stay mounted in React `<Activity>`. A hidden page keeps its state. Its effects stop when it hides and run again when it shows, over the state kept from before the hide. Chat tools can change notes and round notes while the page is hidden.
 
 - Do not let an effect act on state kept from before a hide. Do not prune, overwrite or reset with it. For example, prune only when a new list arrives, and drop a read that an edit overtook.
+- Drop an async result that an effect started before a hide, or that ends while the page is hidden. The effect starts a new read when the page shows.
 - Do not reach an imperative ref (`useImperativeHandle`) from outside the page while it can be hidden. Activity detaches it. Give the page another path, such as `client/src/lib/hiddenSave.ts` for a pending save.
 - For each new effect of this kind, add a test in `client/src/App.chatTools.test.tsx`: hide the page, run the chat tools, show the page, and check what the user sees.
