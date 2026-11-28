@@ -51,8 +51,13 @@ export function summarize(samples) {
     const lists = group.map((s) => s.listMs).filter((v) => v != null);
     if (lists.length) entry.listMs = { median: median(lists) };
     if (group[0].photos) {
+      const all = (key) => Math.max(...group.map((s) => s.photos[key]));
       entry.photos = {
-        cards: Math.max(...group.map((s) => s.photos.cards)),
+        cards: all("cards"),
+        images: all("images"),
+        lazy: all("lazy"),
+        onScreenImages: Math.max(...group.map((s) => s.photos.onScreen.images)),
+        onScreenLoaded: range(group.map((s) => s.photos.onScreen.loaded)),
         loaded: range(group.map((s) => s.photos.loaded)),
         loadedSettled: range(group.map((s) => s.photosSettled.loaded)),
       };
@@ -89,8 +94,8 @@ export function formatTable(summary) {
       "list ms",
       "IPC within 2 s (median per switch)",
       "IPC after 2 s",
-      "photos loaded/total at 2 s",
-      "photos loaded settled",
+      "on-screen photos loaded/total at 2 s",
+      "all photos loaded/total settled",
     ],
   ];
   for (const [transition, s] of Object.entries(summary)) {
@@ -107,8 +112,14 @@ export function formatTable(summary) {
         : `${late}; last ends at ${ms(s.lastIpcEndMs?.median)} ms${
             s.ipcUnfinished ? `; ${s.ipcUnfinished} unfinished` : ""
           }`,
-      s.photos ? `${rangeText(s.photos.loaded)}/${s.photos.cards}` : "-",
-      s.photos ? rangeText(s.photos.loadedSettled) : "-",
+      s.photos
+        ? `${rangeText(s.photos.onScreenLoaded)}/${s.photos.onScreenImages}`
+        : "-",
+      s.photos
+        ? `${rangeText(s.photos.loadedSettled)}/${s.photos.images}${
+            s.photos.lazy ? " (lazy)" : ""
+          }`
+        : "-",
     ]);
   }
   return rows.map((row) => `| ${row.join(" | ")} |`).join("\n");

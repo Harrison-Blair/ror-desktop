@@ -89,7 +89,7 @@ export function idleFrameInterval(ms, done) {
 //   stretch across the end counts.
 // - ipc: the calls that start after the click and end within `windowMs`.
 // - On World: listMs, when the first card shows, and the card photos when
-//   the window closes.
+//   the window closes, all of them and those on screen.
 // Then it waits for the calls of the switch and the card images to finish:
 // ipcAfterWindow has the calls that ended after `windowMs`, photosSettled
 // the photos then.
@@ -139,15 +139,26 @@ export function measureSwitch(label, windowMs, done) {
       complete: 0,
       sizeCard: 0,
       initials: 0,
+      lazy: 0,
       kinds: {},
+      // The cards inside the window. Lazy images below it don't load.
+      onScreen: { cards: 0, images: 0, loaded: 0, complete: 0 },
     };
     for (const photo of photos) {
+      const rect = photo.getBoundingClientRect();
+      const on =
+        rect.bottom > 0 &&
+        rect.top < innerHeight &&
+        rect.right > 0 &&
+        rect.left < innerWidth;
+      if (on) counts.onScreen.cards++;
       const img = photo.querySelector("img");
       if (!img) {
         if (photo.textContent.trim()) counts.initials++;
         continue;
       }
       counts.images++;
+      if (img.loading === "lazy") counts.lazy++;
       const src = img.getAttribute("src") ?? "";
       const card = /[?&]size=card(&|$)/.test(src);
       const kind = src.startsWith("blob:")
@@ -156,9 +167,15 @@ export function measureSwitch(label, windowMs, done) {
           ? "photo-card"
           : "other";
       counts.kinds[kind] = (counts.kinds[kind] ?? 0) + 1;
+      const loaded = img.complete && img.naturalWidth > 0;
       if (img.complete) counts.complete++;
-      if (img.complete && img.naturalWidth > 0) counts.loaded++;
+      if (loaded) counts.loaded++;
       if (card) counts.sizeCard++;
+      if (on) {
+        counts.onScreen.images++;
+        if (img.complete) counts.onScreen.complete++;
+        if (loaded) counts.onScreen.loaded++;
+      }
     }
     return counts;
   };
@@ -225,7 +242,8 @@ export function measureSwitch(label, windowMs, done) {
       ? Math.max(...ends.map((c) => c.end)) - t0
       : null;
     if (world) {
-      // Settled: every image is complete, and the counts held for 500 ms.
+      // Settled: every image on screen is complete, and the counts held for
+      // 500 ms.
       let last = "";
       let since = performance.now();
       await until(() => {
@@ -236,7 +254,8 @@ export function measureSwitch(label, windowMs, done) {
           since = performance.now();
         }
         return (
-          counts.complete === counts.images && performance.now() - since > 500
+          counts.onScreen.complete === counts.onScreen.images &&
+          performance.now() - since > 500
         );
       }, 5000);
       result.photosSettled = photoCounts();

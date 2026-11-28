@@ -17,22 +17,30 @@ const sample = (transition, paintMs, extra = {}) => ({
   ...extra,
 });
 
+const photos = (loaded, onScreenLoaded) => ({
+  cards: 52,
+  images: 47,
+  lazy: 0,
+  loaded,
+  onScreen: { cards: 14, images: 12, loaded: onScreenLoaded },
+});
+
 test("the summary skips the warm-up and groups by transition", () => {
   const summary = summarize([
     sample("Notes -> World", 9000, { warmup: true }),
     sample("Notes -> World", 100, {
       ipc: { people_list: { count: 1, ms: 40, errors: 0 } },
-      photos: { cards: 52, loaded: 47 },
+      photos: photos(47, 12),
       photosSettled: { loaded: 47 },
     }),
     sample("Notes -> World", 300, {
       ipcAfterWindow: { people_read_photo: { count: 47, ms: 900, errors: 0 } },
-      photos: { cards: 52, loaded: 0 },
+      photos: photos(0, 0),
       photosSettled: { loaded: 47 },
     }),
     sample("Notes -> World", 200, {
       ipc: { people_list: { count: 1, ms: 60, errors: 1 } },
-      photos: { cards: 52, loaded: 47 },
+      photos: photos(47, 12),
       photosSettled: { loaded: 46 },
     }),
     sample("World -> Notes", 20),
@@ -48,6 +56,10 @@ test("the summary skips the warm-up and groups by transition", () => {
     lastIpcEndMs: { median: 200 },
     photos: {
       cards: 52,
+      images: 47,
+      lazy: 0,
+      onScreenImages: 12,
+      onScreenLoaded: { min: 0, max: 12 },
       loaded: { min: 0, max: 47 },
       loadedSettled: { min: 46, max: 47 },
     },

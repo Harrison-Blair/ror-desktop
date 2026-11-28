@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
+import { availableParallelism, loadavg } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -266,7 +267,7 @@ async function measure(session, opts) {
       }
       samples.push({ cycle, warmup: cycle === 0, transition, ...result });
       const photos = result.photos
-        ? `, photos ${result.photos.loaded}/${result.photos.cards} (settled ${result.photosSettled.loaded})`
+        ? `, on-screen photos ${result.photos.onScreen.loaded}/${result.photos.onScreen.images}, all settled ${result.photosSettled.loaded}/${result.photosSettled.images}`
         : "";
       console.log(
         `${cycle === 0 ? "warm-up" : `cycle ${cycle}`} ${transition}: ${result.paintMs.toFixed(0)} ms, frame gap ${result.maxFrameGapMs.toFixed(0)} ms${photos}`,
@@ -343,7 +344,10 @@ async function main() {
     checkAppPaths(facts, scratch, real);
     console.log(`The app uses the copy: notes folder ${facts.notesFolder}`);
 
+    // Other programs slow the app down, so the load goes in the result.
+    const loadStart = loadavg()[0];
     const { samples, idleFrameMs, noteOpen } = await measure(session, opts);
+    const loadEnd = loadavg()[0];
     const summary = summarize(samples);
     const result = {
       startedAt: new Date().toISOString(),
@@ -362,6 +366,8 @@ async function main() {
         href: facts.href,
         idleFrameMs,
         noteOpen,
+        cpus: availableParallelism(),
+        loadAverage1m: { start: loadStart, end: loadEnd },
       },
       summary,
       samples,
@@ -369,6 +375,9 @@ async function main() {
     mkdirSync(dirname(opts.out), { recursive: true });
     writeFileSync(opts.out, `${JSON.stringify(result, null, 2)}\n`);
     console.log(`\nIdle frame interval: ${idleFrameMs?.toFixed(1)} ms`);
+    console.log(
+      `Load average (1 min) at start and end: ${loadStart.toFixed(1)}, ${loadEnd.toFixed(1)} on ${availableParallelism()} CPUs`,
+    );
     console.log(formatTable(summary));
     console.log(`\nResults: ${opts.out}`);
   } catch (e) {

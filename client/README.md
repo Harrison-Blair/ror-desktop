@@ -176,4 +176,6 @@ npm run perf -- --help                     # all options
 The scratch copy and the result JSON go below `--work-dir`, by default
 `$HIVE_TMP/perf`. The copy is removed at the end unless `--keep-data` is
 given. The run prints a table of the medians and maxima and the path of the
-JSON file, which has every sample.
+JSON file, which has every sample. Other programs on the machine change the
+times a lot, so compare runs made one after the other; the JSON records the
+load average.
