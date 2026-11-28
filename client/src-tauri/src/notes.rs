@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +38,15 @@ pub struct NotesError {
 }
 
 type Result<T> = std::result::Result<T, NotesError>;
+
+// Changes run one at a time, from finding the path to the last file
+// operation, so a save can't put back a note that a delete or a move took
+// away.
+static CHANGE: Mutex<()> = Mutex::new(());
+
+fn lock() -> MutexGuard<'static, ()> {
+    CHANGE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn err(code: Code, message: impl Into<String>) -> NotesError {
     NotesError {
@@ -238,6 +248,7 @@ fn list_dir(dir: &Path, rel: &str) -> Result<Vec<Entry>> {
 }
 
 pub fn create(root: &Path, parent: &str, kind: Kind, name: &str) -> Result<String> {
+    let _guard = lock();
     validate_name(name)?;
     let dir = resolve_folder(root, parent)?;
     check_clash(&dir, name, None, exists_message)?;
@@ -251,6 +262,7 @@ pub fn create(root: &Path, parent: &str, kind: Kind, name: &str) -> Result<Strin
 }
 
 pub fn rename(root: &Path, path: &str, new_name: &str) -> Result<String> {
+    let _guard = lock();
     let (abs, kind) = resolve_item(root, path)?;
     validate_name(new_name)?;
     let old_name = last_segment(path);
@@ -269,6 +281,7 @@ pub fn rename(root: &Path, path: &str, new_name: &str) -> Result<String> {
 }
 
 pub fn move_item(root: &Path, path: &str, new_parent: &str) -> Result<String> {
+    let _guard = lock();
     let (abs, kind) = resolve_item(root, path)?;
     let target = resolve_folder(root, new_parent)?;
     if kind == Kind::Folder && (new_parent == path || new_parent.starts_with(&format!("{path}/"))) {
@@ -321,6 +334,7 @@ pub fn read(root: &Path, path: &str) -> Result<String> {
 }
 
 pub fn write(root: &Path, path: &str, text: &str) -> Result<()> {
+    let _guard = lock();
     let abs = resolve_file(root, path)?;
     let name = last_segment(path);
     let save_err = |e: std::io::Error| io_err("save", name, e);
@@ -337,11 +351,14 @@ pub fn write(root: &Path, path: &str, text: &str) -> Result<()> {
     temp.as_file()
         .set_permissions(permissions)
         .map_err(save_err)?;
+    #[cfg(test)]
+    tests::before_persist();
     temp.persist(&abs).map_err(|e| save_err(e.error))?;
     Ok(())
 }
 
 pub fn delete(root: &Path, path: &str) -> Result<()> {
+    let _guard = lock();
     let (abs, _) = resolve_item(root, path)?;
     trash::delete(&abs).map_err(|e| {
         err(
@@ -454,7 +471,28 @@ fn snippet(line: &str, query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::{channel, Receiver, Sender};
     use tempfile::TempDir;
+
+    // A save that a test pauses: `reached` gets a message just before the
+    // save renames its file over the note, and the save waits for `go`.
+    struct Pause {
+        reached: Sender<()>,
+        go: Receiver<()>,
+    }
+
+    thread_local! {
+        static PAUSE: std::cell::RefCell<Option<Pause>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn before_persist() {
+        PAUSE.with(|p| {
+            if let Some(pause) = p.borrow().as_ref() {
+                pause.reached.send(()).unwrap();
+                pause.go.recv().unwrap();
+            }
+        });
+    }
 
     fn root() -> TempDir {
         tempfile::tempdir().unwrap()
@@ -1259,5 +1297,48 @@ mod tests {
             .map(|m| m.path)
             .collect();
         assert_eq!(paths, vec!["inside.md"]);
+    }
+
+    // A delete sent while a save is under way runs after it, so the note
+    // stays deleted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_delete_during_a_save_keeps_the_note_deleted() {
+        let dir = root();
+        let notes = dir.path().join("notes");
+        fs::create_dir(&notes).unwrap();
+        fs::write(notes.join("a.md"), "before").unwrap();
+        // The trash for this test, on the same disk as the note.
+        std::env::set_var("XDG_DATA_HOME", dir.path().join("data"));
+
+        let (reached_tx, reached) = channel();
+        let (go, go_rx) = channel();
+        let save_root = notes.clone();
+        let save = std::thread::spawn(move || {
+            PAUSE.with(|p| {
+                *p.borrow_mut() = Some(Pause {
+                    reached: reached_tx,
+                    go: go_rx,
+                })
+            });
+            write(&save_root, "a.md", "after")
+        });
+        reached.recv().unwrap();
+
+        let (done_tx, done) = channel();
+        let delete_root = notes.clone();
+        let delete = std::thread::spawn(move || {
+            let result = delete(&delete_root, "a.md");
+            done_tx.send(()).unwrap();
+            result
+        });
+        // Without the lock the delete ends now. With it, the delete waits
+        // for the save, and the timeout lets the save go on.
+        let _ = done.recv_timeout(std::time::Duration::from_millis(500));
+        go.send(()).unwrap();
+
+        save.join().unwrap().unwrap();
+        delete.join().unwrap().unwrap();
+        assert!(!notes.join("a.md").exists());
     }
 }
