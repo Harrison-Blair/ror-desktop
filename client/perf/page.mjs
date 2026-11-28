@@ -243,7 +243,9 @@ export function measureSwitch(label, windowMs, noteKey, done) {
   let paint = null;
   let list = null;
   let editor = null;
-  let windowClosed = false;
+  // What the page shows at the last frame of the window. measure() reads it
+  // after the probe wait, which can end later.
+  let atClose = null;
   const frames = [];
   const observer = new MutationObserver(() => {
     if (switched || button.getAttribute("aria-pressed") !== "true") return;
@@ -265,8 +267,22 @@ export function measureSwitch(label, windowMs, noteKey, done) {
     if (world && list === null && cardPhotos().length > 0) list = now;
     if (notes && editor === null && editorShows()) editor = now;
     frames.push(now);
-    if (now - t0 < windowMs) requestAnimationFrame(tick);
-    else windowClosed = true;
+    if (now - t0 < windowMs) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    atClose = {};
+    if (world) {
+      atClose.peopleHeading = [...main.querySelectorAll("h1")].some(
+        (h) => shown(h) && h.textContent === "People of interest",
+      );
+      atClose.photos = photoCounts();
+    }
+    if (label === "Session") {
+      atClose.headings = [...main.querySelectorAll("h1, h2")]
+        .filter(shown)
+        .map((h) => h.textContent);
+    }
   };
 
   // The UI-thread probe: a plain sync command, one call at a time, 16 ms
@@ -290,7 +306,7 @@ export function measureSwitch(label, windowMs, noteKey, done) {
 
   const measure = async () => {
     const probed = probe();
-    if (!(await until(() => windowClosed && paint !== null, 15000))) {
+    if (!(await until(() => atClose !== null && paint !== null, 15000))) {
       throw new Error(`${label} did not show within 15 s.`);
     }
     const stall = await probed;
@@ -308,17 +324,11 @@ export function measureSwitch(label, windowMs, noteKey, done) {
     };
     if (world) {
       result.listMs = list === null ? null : list - t0;
-      result.peopleHeading = [...main.querySelectorAll("h1")].some(
-        (h) => shown(h) && h.textContent === "People of interest",
-      );
-      result.photos = photoCounts();
+      result.peopleHeading = atClose.peopleHeading;
+      result.photos = atClose.photos;
     }
     if (notes) result.editorMs = editor === null ? null : editor - t0;
-    if (label === "Session") {
-      result.headings = [...main.querySelectorAll("h1, h2")]
-        .filter(shown)
-        .map((h) => h.textContent);
-    }
+    if (label === "Session") result.headings = atClose.headings;
     await until(
       () => calls.every((call) => call.start < t0 || call.end !== null),
       10000,

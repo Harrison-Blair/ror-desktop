@@ -25,8 +25,14 @@ const range = (values) => ({
   max: Math.max(...values),
 });
 
+// The distinct "loaded/total" pairs of the samples, each pair from one
+// snapshot, in order of first appearance.
+const pairs = (counts) => [
+  ...new Set(counts.map((c) => `${c.loaded}/${c.images}`)),
+];
+
 // Per transition: the median and max of each time, the median IPC calls,
-// and the range of loaded photos.
+// and the photo counts.
 export function summarize(samples) {
   const groups = new Map();
   for (const sample of samples) {
@@ -62,10 +68,10 @@ export function summarize(samples) {
         cards: all("cards"),
         images: all("images"),
         lazy: all("lazy"),
-        onScreenImages: Math.max(...group.map((s) => s.photos.onScreen.images)),
-        onScreenLoaded: range(group.map((s) => s.photos.onScreen.loaded)),
         loaded: range(group.map((s) => s.photos.loaded)),
-        loadedSettled: range(group.map((s) => s.photosSettled.loaded)),
+        onScreenAtClose: pairs(group.map((s) => s.photos.onScreen)),
+        settled: pairs(group.map((s) => s.photosSettled)),
+        settledLazy: Math.max(...group.map((s) => s.photosSettled.lazy)),
       };
     }
     summary[transition] = entry;
@@ -89,8 +95,6 @@ function ipcText(ipc) {
       .join(", ") || "none"
   );
 }
-
-const rangeText = ({ min, max }) => (min === max ? `${min}` : `${min}-${max}`);
 
 export function formatTable(summary) {
   const rows = [
@@ -124,13 +128,9 @@ export function formatTable(summary) {
             s.ipcUnfinished ? `; ${s.ipcUnfinished} unfinished` : ""
           }`,
       ms(s.ipcWallMs?.median),
+      s.photos ? s.photos.onScreenAtClose.join(", ") : "-",
       s.photos
-        ? `${rangeText(s.photos.onScreenLoaded)}/${s.photos.onScreenImages}`
-        : "-",
-      s.photos
-        ? `${rangeText(s.photos.loadedSettled)}/${s.photos.images}${
-            s.photos.lazy ? " (lazy)" : ""
-          }`
+        ? `${s.photos.settled.join(", ")}${s.photos.settledLazy ? " (lazy)" : ""}`
         : "-",
     ]);
   }
