@@ -19,6 +19,7 @@ import { parseArgs } from "node:util";
 import {
   changedFiles,
   makeScratchCopy,
+  pickNote,
   realSources,
   snapshot,
 } from "./data.mjs";
@@ -27,6 +28,7 @@ import {
   idleFrameInterval,
   installIpcSpy,
   measureSwitch,
+  openNote,
   startupFacts,
 } from "./page.mjs";
 import { formatTable, summarize } from "./stats.mjs";
@@ -46,6 +48,8 @@ const USAGE = `Usage: npm run perf -- [options]
   --work-dir DIR  folder for the scratch copy and the results
                   (default $HIVE_TMP/perf)
   --out FILE      result JSON (default <work-dir>/results/perf-<time>.json)
+  --note PATH     note to open first, relative to the notes folder
+                  (default: the largest visible .md note)
   --keep-data     keep the scratch copy`;
 
 function options() {
@@ -56,6 +60,7 @@ function options() {
       binary: { type: "string" },
       "work-dir": { type: "string" },
       out: { type: "string" },
+      note: { type: "string" },
       "keep-data": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
@@ -84,6 +89,7 @@ function options() {
     binary: values.binary && resolve(values.binary),
     work,
     out: resolve(values.out ?? join(work, "results", `perf-${stamp}.json`)),
+    note: values.note,
     keepData: values["keep-data"],
   };
 }
@@ -208,7 +214,7 @@ function startDriver(env, port, nativePort) {
 
 // Fails unless every folder the app reports is in the scratch copy.
 function checkAppPaths(facts, scratch, real) {
-  if (facts.error) throw new Error(`Startup check failed: ${facts.error}`);
+  if (facts.failure) throw new Error(`Startup check failed: ${facts.failure}`);
   if (!/^(tauri:|http:\/\/tauri\.localhost)/.test(facts.href)) {
     throw new Error(
       `The app page is ${facts.href}, not the embedded frontend.`,
@@ -235,7 +241,7 @@ function checkAppPaths(facts, scratch, real) {
   }
 }
 
-async function measure(session, opts) {
+async function measure(session, opts, notesDir) {
   const deadline = Date.now() + 30000;
   while (!(await session.run(appReady))) {
     if (Date.now() > deadline)
@@ -245,16 +251,27 @@ async function measure(session, opts) {
   await sleep(opts.idle);
   await session.run(installIpcSpy);
   const idleFrameMs = await session.runAsync(idleFrameInterval, 1000);
-  const noteOpen = await session.run(
-    () => !document.querySelector("main")?.textContent.includes("No note open"),
+  // A user works with a note open, so World -> Notes rebuilds its editor.
+  const pick = pickNote(notesDir, opts.note);
+  const opened = await session.runAsync(openNote, pick.path, pick.key);
+  if (opened.failure) throw new Error(opened.failure);
+  const note = { path: pick.path, size: pick.size, openMs: opened.openMs };
+  console.log(
+    `Opened note ${note.path} (${note.size} bytes) in ${note.openMs.toFixed(0)} ms`,
   );
+  await sleep(opts.idle);
   const samples = [];
   for (let cycle = 0; cycle <= opts.cycles; cycle++) {
     let from = "Notes";
     for (const to of CYCLE) {
-      const result = await session.runAsync(measureSwitch, to, WINDOW_MS);
+      const result = await session.runAsync(
+        measureSwitch,
+        to,
+        WINDOW_MS,
+        pick.key,
+      );
       const transition = `${from} -> ${to}`;
-      if (result.error) throw new Error(`${transition}: ${result.error}`);
+      if (result.failure) throw new Error(`${transition}: ${result.failure}`);
       if (to === "World" && !result.peopleHeading) {
         throw new Error(
           `${transition}: World does not show People of interest.`,
@@ -276,7 +293,8 @@ async function measure(session, opts) {
       from = to;
     }
   }
-  return { samples, idleFrameMs, noteOpen };
+  const sessionSample = samples.find((s) => s.headings);
+  return { samples, idleFrameMs, note, sessionShows: sessionSample?.headings };
 }
 
 async function main() {
@@ -348,7 +366,11 @@ async function main() {
 
     // Other programs slow the app down, so the load goes in the result.
     const loadStart = loadavg()[0];
-    const { samples, idleFrameMs, noteOpen } = await measure(session, opts);
+    const { samples, idleFrameMs, note, sessionShows } = await measure(
+      session,
+      opts,
+      copy.notes,
+    );
     const loadEnd = loadavg()[0];
     const summary = summarize(samples);
     const result = {
@@ -367,7 +389,8 @@ async function main() {
         display: `Xvfb ${SCREEN}`,
         href: facts.href,
         idleFrameMs,
-        noteOpen,
+        note,
+        sessionShows,
         cpus: availableParallelism(),
         loadAverage1m: { start: loadStart, end: loadEnd },
       },
@@ -380,6 +403,7 @@ async function main() {
     console.log(
       `Load average (1 min) at start and end: ${loadStart.toFixed(1)}, ${loadEnd.toFixed(1)} on ${availableParallelism()} CPUs`,
     );
+    console.log(`Session shows: ${sessionShows?.join(" / ")}`);
     console.log(formatTable(summary));
     console.log(`\nResults: ${opts.out}`);
   } catch (e) {

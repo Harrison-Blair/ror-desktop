@@ -50,6 +50,8 @@ export function summarize(samples) {
     };
     const lists = group.map((s) => s.listMs).filter((v) => v != null);
     if (lists.length) entry.listMs = { median: median(lists) };
+    const editors = group.map((s) => s.editorMs).filter((v) => v != null);
+    if (editors.length) entry.editorMs = { median: median(editors) };
     if (group[0].photos) {
       const all = (key) => Math.max(...group.map((s) => s.photos[key]));
       entry.photos = {
@@ -93,7 +95,7 @@ export function formatTable(summary) {
       "median ms",
       "max ms",
       "max frame gap ms (median/max)",
-      "list ms",
+      "content ms (World list / Notes editor)",
       "IPC within 2 s (median per switch)",
       "IPC after 2 s",
       "on-screen photos loaded/total when the window closes",
@@ -107,7 +109,7 @@ export function formatTable(summary) {
       ms(s.paintMs.median),
       ms(s.paintMs.max),
       `${ms(s.maxFrameGapMs.median)}/${ms(s.maxFrameGapMs.max)}`,
-      ms(s.listMs?.median),
+      ms((s.listMs ?? s.editorMs)?.median),
       ipcText(s.ipc),
       late === "none"
         ? late

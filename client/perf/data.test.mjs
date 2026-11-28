@@ -12,6 +12,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   changedFiles,
   makeScratchCopy,
+  pickNote,
+  plain,
   readNotesDir,
   realSources,
   snapshot,
@@ -106,4 +108,35 @@ test("a bad config gives an error that does not quote the file", () => {
   }
   writeFileSync(file, '{ "other": 1 }');
   expect(() => readNotesDir(file)).toThrow(`${file} has no notesDir.`);
+});
+
+test("the note to open is the largest visible .md note, or the one named", () => {
+  write(
+    join(notes, "sub/Long.md"),
+    `# Long note\n\n${"Words here. ".repeat(50)}`,
+  );
+  write(join(notes, ".git/Huge.md"), "x".repeat(5000));
+  write(join(notes, "Big.txt"), "y".repeat(5000));
+
+  const largest = pickNote(notes);
+  expect(largest.path).toBe("sub/Long.md");
+  expect(largest.size).toBe(readFileSync(join(notes, "sub/Long.md")).length);
+  // The heading mark is hidden in live preview, so the key has only the text.
+  expect(largest.key).toBe("Longnote");
+
+  expect(pickNote(notes, "Campaign.md").path).toBe("Campaign.md");
+  expect(() => pickNote(notes, "Missing.md")).toThrow(
+    "--note Missing.md can't be read",
+  );
+  expect(() => pickNote(notes, ".git/Huge.md")).toThrow("not a visible path");
+});
+
+test("the key skips lines with markdown marks and short lines", () => {
+  write(
+    join(notes, "Marks.md"),
+    "---\n[link](http://x)\n**bold** text\nHi\nA plain line of the note\n",
+  );
+  expect(pickNote(notes, "Marks.md").key).toBe(
+    plain("A plain line of the note"),
+  );
 });

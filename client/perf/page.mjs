@@ -1,5 +1,7 @@
 // Scripts that run inside the app page. WebDriver sends each one as source
-// text, so each function uses only its arguments and the page globals.
+// text, so each function uses only its arguments and the page globals. A
+// failed script returns { failure }: WebDriver takes a value with an `error`
+// key for a protocol error.
 
 // Startup facts: the page URL, the visibility, one frame, and the folders the
 // app really uses.
@@ -21,7 +23,7 @@ export function startupFacts(done) {
       }),
     };
   };
-  facts().then(done, (e) => done({ error: String(e) }));
+  facts().then(done, (e) => done({ failure: String(e) }));
 }
 
 // True once the Notes rail button is pressed: the app has rendered.
@@ -81,6 +83,53 @@ export function idleFrameInterval(ms, done) {
   requestAnimationFrame(tick);
 }
 
+// Opens the note at `path` as a user does: clicks each closed folder row and
+// then the note row in the file tree. Resolves once the editor in <main>
+// shows `key` (see pickNote), with the time it took.
+export function openNote(path, key, done) {
+  const start = performance.now();
+  const row = (rel) =>
+    [...document.querySelectorAll('[role="tree"] [role="treeitem"]')].find(
+      (item) => item.dataset.path === rel,
+    );
+  const plain = (text) => text.replace(/[^\p{L}\p{N}]/gu, "");
+  const editorShows = () =>
+    [...document.querySelectorAll("main .cm-content")].some(
+      (el) =>
+        el.getClientRects().length > 0 && plain(el.textContent).includes(key),
+    );
+  const until = (test, ms) =>
+    new Promise((resolve) => {
+      const end = performance.now() + ms;
+      const poll = () => {
+        if (test()) resolve(true);
+        else if (performance.now() > end) resolve(false);
+        else setTimeout(poll, 20);
+      };
+      poll();
+    });
+  const open = async () => {
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const rel = parts.slice(0, i).join("/");
+      if (!(await until(() => row(rel), 5000))) {
+        throw new Error(`The file tree has no row ${rel}.`);
+      }
+      const item = row(rel);
+      const folder = i < parts.length;
+      if (folder && item.getAttribute("aria-expanded") === "true") continue;
+      item.firstElementChild.click();
+    }
+    if (!(await until(editorShows, 15000))) {
+      throw new Error(
+        `The note ${path} did not open: its text is not in the editor.`,
+      );
+    }
+    return { openMs: performance.now() - start };
+  };
+  open().then(done, (e) => done({ failure: e.message }));
+}
+
 // Clicks the rail button `label` and measures the switch:
 // - paintMs: from the click to the first frame after <main> shows the tab.
 //   The rail button is pressed in the same render that changes <main>.
@@ -88,20 +137,28 @@ export function idleFrameInterval(ms, done) {
 //   click. The window closes at the first frame after `windowMs`, so a frozen
 //   stretch across the end counts.
 // - ipc: the calls that start after the click and end within `windowMs`.
+// - On Notes: editorMs, when the editor shows the open note's text again.
+// - On Session: the visible headings, to record what it shows.
 // - On World: listMs, when the first card shows, and the card photos when
 //   the window closes, all of them and those on screen.
 // Then it waits for the calls of the switch and the card images to finish:
 // ipcAfterWindow has the calls that ended after `windowMs`, lastLateIpcEndMs
 // when the last of them ended, and photosSettled the photos then.
-export function measureSwitch(label, windowMs, done) {
+export function measureSwitch(label, windowMs, noteKey, done) {
   const main = document.querySelector("main");
   const button = document.querySelector(`nav button[aria-label="${label}"]`);
   const calls = window.__perfIpc;
   if (!main || !button || !calls) {
-    done({ error: `No <main>, rail button "${label}" or IPC spy.` });
+    done({ failure: `No <main>, rail button "${label}" or IPC spy.` });
     return;
   }
   const world = label === "World";
+  const notes = label === "Notes";
+  const plain = (text) => text.replace(/[^\p{L}\p{N}]/gu, "");
+  const editorShows = () =>
+    [...main.querySelectorAll(".cm-content")].some(
+      (el) => shown(el) && plain(el.textContent).includes(noteKey),
+    );
   const shown = (el) => el.getClientRects().length > 0;
   const cardPhotos = () =>
     [...main.querySelectorAll('[class*="_cardPhoto_"]')].filter(shown);
@@ -183,6 +240,7 @@ export function measureSwitch(label, windowMs, done) {
   let switched = false;
   let paint = null;
   let list = null;
+  let editor = null;
   let windowClosed = false;
   const frames = [];
   const observer = new MutationObserver(() => {
@@ -203,6 +261,7 @@ export function measureSwitch(label, windowMs, done) {
   const tick = () => {
     const now = performance.now();
     if (world && list === null && cardPhotos().length > 0) list = now;
+    if (notes && editor === null && editorShows()) editor = now;
     frames.push(now);
     if (now - t0 < windowMs) requestAnimationFrame(tick);
     else windowClosed = true;
@@ -228,6 +287,12 @@ export function measureSwitch(label, windowMs, done) {
         (h) => shown(h) && h.textContent === "People of interest",
       );
       result.photos = photoCounts();
+    }
+    if (notes) result.editorMs = editor === null ? null : editor - t0;
+    if (label === "Session") {
+      result.headings = [...main.querySelectorAll("h1, h2")]
+        .filter(shown)
+        .map((h) => h.textContent);
     }
     await until(
       () => calls.every((call) => call.start < t0 || call.end !== null),
@@ -260,11 +325,15 @@ export function measureSwitch(label, windowMs, done) {
       }, 5000);
       result.photosSettled = photoCounts();
     }
+    // The open note must show again on every return to Notes.
+    if (notes && !(await until(editorShows, 5000))) {
+      throw new Error("The open note's text is not in the editor.");
+    }
     return result;
   };
 
   const t0 = performance.now();
   requestAnimationFrame(tick);
   button.click();
-  measure().then(done, (e) => done({ error: e.message }));
+  measure().then(done, (e) => done({ failure: e.message }));
 }

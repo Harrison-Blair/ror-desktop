@@ -6,10 +6,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 
 const APP_ID = "com.ror.desktop";
 const DATA_FILES = ["characters.json", "world.json", "table.json"];
@@ -114,4 +115,44 @@ export function makeScratchCopy({ dataDir, configDir, notesDir }, root) {
   settings.notesDir = notes;
   writeFileSync(configFile, `${JSON.stringify(settings, null, 2)}\n`);
   return { xdgData, xdgConfig, notes };
+}
+
+// The note to open before the cycles: `relativePath` when given, else the
+// largest visible .md file. `key` is the start of a plain line of the note,
+// letters and digits only, to find in the editor: live preview hides the
+// markdown marks.
+export function pickNote(notesDir, relativePath) {
+  let path = relativePath;
+  if (path === undefined) {
+    const notes = walk(notesDir, true).filter((file) => file.endsWith(".md"));
+    if (notes.length === 0)
+      throw new Error("The notes folder has no .md file.");
+    const sizes = notes.map((file) => [file, statSync(file).size]);
+    sizes.sort((a, b) => b[1] - a[1]);
+    path = relative(notesDir, sizes[0][0]);
+  }
+  if (path.split("/").some((part) => part === ".." || !visible(part))) {
+    throw new Error(
+      `--note ${path} is not a visible path in the notes folder.`,
+    );
+  }
+  const file = join(notesDir, path);
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    throw new Error(`--note ${path} can't be read in the notes copy.`);
+  }
+  return { path, size: statSync(file).size, key: textKey(text) };
+}
+
+export const plain = (text) => text.replace(/[^\p{L}\p{N}]/gu, "");
+
+function textKey(text) {
+  for (const line of text.split("\n")) {
+    if (/[[\]()<>!`|*_~]/.test(line)) continue;
+    const key = plain(line).slice(0, 40);
+    if (key.length >= 8) return key;
+  }
+  throw new Error("The note has no plain line to find in the editor.");
 }

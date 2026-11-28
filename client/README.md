@@ -158,7 +158,9 @@ present. It runs on Linux only and needs:
 It builds the debug app (`npm run tauri build -- --debug --no-bundle`,
 honouring `CARGO_TARGET_DIR`), copies your data, config and visible notes to a
 scratch folder (never `keys.json`), and starts the app on that copy under
-Xvfb. It then clicks Notes → World → Notes → World → Session → World → Notes,
+Xvfb. It opens one note in the file tree (the largest visible `.md` note, or
+`--note <path>`) and waits until the editor shows its text. It then clicks
+Notes → World → Notes → World → Session → World → Notes,
 one warm-up cycle and then 5 measured cycles. For each switch it records the
 time from the click to the first paint of the new tab, the largest gap
 between frames in the 2 s after the click (up to the first frame after it),
