@@ -13,7 +13,7 @@ const sample = (transition, paintMs, extra = {}) => ({
   ipc: {},
   ipcAfterWindow: {},
   ipcUnfinished: 0,
-  lastIpcEndMs: paintMs,
+  lastLateIpcEndMs: paintMs,
   ...extra,
 });
 
@@ -53,7 +53,7 @@ test("the summary skips the warm-up and groups by transition", () => {
     ipc: { people_list: { count: 1, ms: 40, errors: 0 } },
     ipcAfterWindow: { people_read_photo: { count: 0, ms: 0, errors: 0 } },
     ipcUnfinished: 0,
-    lastIpcEndMs: { median: 200 },
+    lastLateIpcEndMs: { median: 200 },
     photos: {
       cards: 52,
       images: 47,

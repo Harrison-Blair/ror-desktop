@@ -38,7 +38,7 @@ export function summarize(samples) {
   for (const [transition, group] of groups) {
     const paint = group.map((s) => s.paintMs);
     const gap = group.map((s) => s.maxFrameGapMs);
-    const ends = group.map((s) => s.lastIpcEndMs).filter((v) => v != null);
+    const ends = group.map((s) => s.lastLateIpcEndMs).filter((v) => v != null);
     const entry = {
       samples: group.length,
       paintMs: { median: median(paint), max: Math.max(...paint) },
@@ -46,7 +46,7 @@ export function summarize(samples) {
       ipc: medianIpc(group.map((s) => s.ipc)),
       ipcAfterWindow: medianIpc(group.map((s) => s.ipcAfterWindow)),
       ipcUnfinished: Math.max(...group.map((s) => s.ipcUnfinished)),
-      lastIpcEndMs: ends.length ? { median: median(ends) } : null,
+      lastLateIpcEndMs: ends.length ? { median: median(ends) } : null,
     };
     const lists = group.map((s) => s.listMs).filter((v) => v != null);
     if (lists.length) entry.listMs = { median: median(lists) };
@@ -69,10 +69,12 @@ export function summarize(samples) {
 
 const ms = (value) => (value == null ? "-" : value.toFixed(0));
 
-// "people_list x1 41 ms", the slowest first. "!N" counts errors.
+// "people_list x1 41 ms", the slowest first. "!N" counts errors. A command
+// with a median count of 0 is left out.
 function ipcText(ipc) {
   return (
     Object.entries(ipc)
+      .filter(([, c]) => c.count > 0)
       .sort(([, a], [, b]) => b.ms - a.ms)
       .map(
         ([cmd, c]) =>
@@ -94,7 +96,7 @@ export function formatTable(summary) {
       "list ms",
       "IPC within 2 s (median per switch)",
       "IPC after 2 s",
-      "on-screen photos loaded/total at 2 s",
+      "on-screen photos loaded/total when the window closes",
       "all photos loaded/total settled",
     ],
   ];
@@ -109,7 +111,7 @@ export function formatTable(summary) {
       ipcText(s.ipc),
       late === "none"
         ? late
-        : `${late}; last ends at ${ms(s.lastIpcEndMs?.median)} ms${
+        : `${late}; last ends at ${ms(s.lastLateIpcEndMs?.median)} ms${
             s.ipcUnfinished ? `; ${s.ipcUnfinished} unfinished` : ""
           }`,
       s.photos

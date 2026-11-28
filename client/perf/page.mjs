@@ -91,8 +91,8 @@ export function idleFrameInterval(ms, done) {
 // - On World: listMs, when the first card shows, and the card photos when
 //   the window closes, all of them and those on screen.
 // Then it waits for the calls of the switch and the card images to finish:
-// ipcAfterWindow has the calls that ended after `windowMs`, photosSettled
-// the photos then.
+// ipcAfterWindow has the calls that ended after `windowMs`, lastLateIpcEndMs
+// when the last of them ended, and photosSettled the photos then.
 export function measureSwitch(label, windowMs, done) {
   const main = document.querySelector("main");
   const button = document.querySelector(`nav button[aria-label="${label}"]`);
@@ -237,8 +237,8 @@ export function measureSwitch(label, windowMs, done) {
     result.ipcUnfinished = calls.filter(
       (call) => call.start >= t0 && call.end === null,
     ).length;
-    const ends = calls.filter((c) => c.start >= t0 && c.end !== null);
-    result.lastIpcEndMs = ends.length
+    const ends = calls.filter((c) => c.start >= t0 && c.end > windowEnd);
+    result.lastLateIpcEndMs = ends.length
       ? Math.max(...ends.map((c) => c.end)) - t0
       : null;
     if (world) {

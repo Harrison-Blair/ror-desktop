@@ -318,7 +318,8 @@ async function main() {
     return errors;
   };
 
-  // Ctrl+C or a kill still stops the processes and checks the data.
+  // Ctrl+C, a kill or a closed terminal still stops the processes and
+  // checks the data.
   const onSignal = async (signal) => {
     console.error(`Stopped by ${signal}.`);
     for (const e of await cleanup()) console.error(e);
@@ -326,6 +327,7 @@ async function main() {
   };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
+  process.once("SIGHUP", onSignal);
 
   try {
     const copy = makeScratchCopy(real, scratch);
