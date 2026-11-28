@@ -65,7 +65,8 @@ const notes = vi.mocked(notesApi);
 const web = vi.mocked(webApi);
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // Back to the mocks' first implementations, so no test leaks into the next.
+  vi.resetAllMocks();
   turn = null;
   disk = new Map([["Ogres.md", "Ogres eat goats."]]);
   resetPeople();
@@ -187,10 +188,6 @@ describe("chat tools in the app", () => {
   });
 
   it("a hidden note's running save ends before a chat edit of that note", async () => {
-    // A failed write set by an earlier test stays on the mock.
-    notes.writeNote.mockImplementation(async (path, text) => {
-      disk.set(path, text);
-    });
     const user = await startTurn();
     await runTool("notes_open", { path: "Ogres.md" });
     await screen.findByRole("textbox", { name: "Ogres.md" });

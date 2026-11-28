@@ -84,7 +84,8 @@ const typeInNote = async (text: string) => {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // Back to the mocks' first implementations, so no test leaks into the next.
+  vi.resetAllMocks();
   resetPeople();
   resetSession();
   store.characters = [
