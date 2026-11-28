@@ -9,8 +9,8 @@ import { PeopleMenu } from "@/components/menus/PeopleMenu/PeopleMenu";
 import type { PeopleData } from "@/components/menus/PeopleMenu/usePeople";
 import type { NotesView } from "@/pages/NotesPage/useNotesPage";
 
-// The Notes views. They unmount when another tab is shown; their state lives
-// in useNotesPage.
+// The Notes views. Another tab hides them and stops their effects, and
+// their DOM and state stay. The app shell keeps their state in useNotesPage.
 
 export function NotesPageActions({ notes }: { notes: NotesView }) {
   return (

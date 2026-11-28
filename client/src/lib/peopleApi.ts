@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 // Dates are "YYYY-MM-DD" or null. An empty place is unknown.
 export const STAT_COUNT = 8;
@@ -82,9 +82,11 @@ export const choosePhoto = () => invoke<string | null>("people_choose_photo");
 export const setPhoto = (id: string, source: string) =>
   invoke<Character>("people_set_photo", { id, source });
 
-// The bytes of the character's photo. Rejects when it has none.
-export const readPhoto = (id: string) =>
-  invoke<ArrayBuffer>("people_read_photo", { id });
+// The URL of the character's photo on the app's photo protocol: "card" is
+// a small JPEG for avatars, "full" the photo file. `version` only changes
+// the URL after a photo change. The URL fails to load when there is no photo.
+export const photoUrl = (id: string, size: "card" | "full", version: number) =>
+  `${convertFileSrc(id, "photo")}?size=${size}&v=${version}`;
 
 // The bytes of a picked image, for a preview before Save. Rejects any path
 // but the one that `choosePhoto` returned last.

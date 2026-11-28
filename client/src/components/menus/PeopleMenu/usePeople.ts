@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 import { errorMessage } from "@/lib/errorMessage";
 import { getWorld, listPeople, type People, type World } from "@/lib/peopleApi";
 
@@ -16,50 +17,56 @@ export type PeopleData = {
   photoChanged: () => void;
 };
 
+// A load's value or its error message. The cache keeps a failed load as
+// data too, so its error stays on screen while a reload runs.
+type Loaded<T> = { value?: T; error?: string };
+
+const settle = <T>(load: Promise<T>): Promise<Loaded<T>> =>
+  load.then(
+    (value) => ({ value }),
+    (e) => ({ error: errorMessage(e) }),
+  );
+
 // Kept in the app shell, so the World menus and the Notes character button
-// share one copy.
+// share one copy. The last load stays on screen while a reload runs.
 export function usePeople(): PeopleData {
-  const [state, setState] = useState<
-    Pick<PeopleData, "people" | "peopleError" | "world" | "worldError">
-  >({});
+  const client = useQueryClient();
+  const people = useQuery({
+    queryKey: ["people"],
+    queryFn: () => settle(listPeople()),
+  });
+  const world = useQuery({
+    queryKey: ["world"],
+    queryFn: () => settle(getWorld()),
+  });
   const [photoVersion, setPhotoVersion] = useState(0);
-  const peopleLoadId = useRef(0);
-  const worldLoadId = useRef(0);
 
+  // Resolves when both loads end. A newer reload cancels an older one.
   const reload = useCallback(async () => {
-    const peopleId = ++peopleLoadId.current;
-    const worldId = ++worldLoadId.current;
-    const [people, world] = await Promise.allSettled([
-      listPeople(),
-      getWorld(),
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["people"] }),
+      client.invalidateQueries({ queryKey: ["world"] }),
     ]);
-    setState((prev) => ({
-      ...prev,
-      ...(peopleId === peopleLoadId.current && {
-        people: people.status === "fulfilled" ? people.value : undefined,
-        peopleError:
-          people.status === "rejected"
-            ? errorMessage(people.reason)
-            : undefined,
-      }),
-      ...(worldId === worldLoadId.current && {
-        world: world.status === "fulfilled" ? world.value : undefined,
-        worldError:
-          world.status === "rejected" ? errorMessage(world.reason) : undefined,
-      }),
-    }));
-  }, []);
+  }, [client]);
 
-  useEffect(() => {
-    reload();
-  }, [reload]);
-
-  const setWorld = useCallback((world: World) => {
-    // A reload started before this save must not replace the saved World.
-    ++worldLoadId.current;
-    setState((prev) => ({ ...prev, world, worldError: undefined }));
-  }, []);
+  const setWorld = useCallback(
+    (saved: World) => {
+      // A reload started before this save must not replace the saved World.
+      client.cancelQueries({ queryKey: ["world"] });
+      client.setQueryData<Loaded<World>>(["world"], { value: saved });
+    },
+    [client],
+  );
   const photoChanged = useCallback(() => setPhotoVersion((v) => v + 1), []);
 
-  return { ...state, photoVersion, reload, setWorld, photoChanged };
+  return {
+    people: people.data?.value,
+    peopleError: people.data?.error,
+    world: world.data?.value,
+    worldError: world.data?.error,
+    photoVersion,
+    reload,
+    setWorld,
+    photoChanged,
+  };
 }

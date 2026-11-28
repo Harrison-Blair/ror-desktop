@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
@@ -971,7 +978,7 @@ describe("Sheet", () => {
     );
   });
 
-  it("shows a saved photo, read as bytes", async () => {
+  it("shows a saved photo from the photo protocol, with a new URL after a change", async () => {
     store.characters = [otto()];
     const user = await openWorld();
     await user.click(card("Otto Brandt"));
@@ -986,8 +993,11 @@ describe("Sheet", () => {
     expect(api.setPhoto).toHaveBeenCalledWith("otto-brandt", "/pics/otto.png");
     await waitFor(() =>
       expect(
-        screen.getByRole("main").querySelector('img[src="blob:photo"]'),
-      ).not.toBeNull(),
+        screen
+          .getByRole("main")
+          .querySelector(`.${styles.portrait} img`)
+          ?.getAttribute("src"),
+      ).toBe("photo://localhost/otto-brandt?size=full&v=1"),
     );
   });
 
@@ -1300,6 +1310,20 @@ describe("Damaged files", () => {
     expect(store.characters.map((c) => c.name)).toEqual(["Otto Brandt"]);
   });
 
+  it("keeps the error on screen while a reload runs", async () => {
+    store.damaged.characters = DAMAGED("characters.json");
+    const user = await openWorld();
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    api.listPeople.mockImplementationOnce(() => new Promise(() => {}));
+
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    expect(main().getByRole("alert")).toHaveTextContent(
+      DAMAGED("characters.json"),
+    );
+    expect(main().queryByText("Loading people…")).not.toBeInTheDocument();
+  });
+
   it("a damaged world.json shows its error and disables Add person", async () => {
     store.characters = [otto()];
     store.damaged.world = DAMAGED("world.json");
@@ -1588,7 +1612,9 @@ describe("Leaving while something is saved", () => {
     expect(
       screen.getByRole("button", { name: "Notes", pressed: true }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("People of interest")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "People of interest" }),
+    ).not.toBeInTheDocument();
   });
 
   it("a pending save of an unchanged Edit still asks before leaving", async () => {
@@ -1682,6 +1708,8 @@ describe("Leaving while something is saved", () => {
 });
 
 describe("Photo preview before Save", () => {
+  // The saved photo's URL in the sheet and form portraits.
+  const SAVED = "photo://localhost/otto-brandt?size=full&v=0";
   // Each blob URL names the bytes it shows.
   let blobs: Map<string, Blob>;
   beforeEach(() => {
@@ -1697,14 +1725,15 @@ describe("Photo preview before Save", () => {
     screen.getByRole("main").querySelector(`.${styles.portrait}`);
   const portraitUrl = () =>
     portrait()?.querySelector("img")?.getAttribute("src") ?? null;
-  // The text of the bytes the portrait shows, or null for no image.
+  // The text of the picked bytes the portrait shows, the URL of a saved
+  // photo, or null for no image.
   const shown = async () => {
     const url = portraitUrl();
-    return url === null ? null : ((await blobs.get(url)?.text()) ?? null);
+    if (url === null || !url.startsWith("blob:")) return url;
+    return (await blobs.get(url)?.text()) ?? null;
   };
   const ottoWithPhoto = () => {
     store.characters = [{ ...otto(), photo: "otto-brandt.png" }];
-    store.photos.set("otto-brandt", bytes("saved"));
     store.pick = "/pics/new.png";
     store.files.set("/pics/new.png", bytes("picked"));
   };
@@ -1714,7 +1743,7 @@ describe("Photo preview before Save", () => {
     const user = await openWorld();
     await user.click(card("Otto Brandt"));
     await user.click(main().getByRole("button", { name: "Edit details" }));
-    await waitFor(async () => expect(await shown()).toBe("saved"));
+    await waitFor(async () => expect(await shown()).toBe(SAVED));
 
     await user.click(main().getByRole("button", { name: "Change photo" }));
     await waitFor(async () => expect(await shown()).toBe("picked"));
@@ -1724,7 +1753,7 @@ describe("Photo preview before Save", () => {
     expect(api.setPhoto).not.toHaveBeenCalled();
 
     await user.click(main().getByRole("button", { name: "Cancel" }));
-    await waitFor(async () => expect(await shown()).toBe("saved"));
+    await waitFor(async () => expect(await shown()).toBe(SAVED));
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(preview);
     expect(api.setPhoto).not.toHaveBeenCalled();
   });
@@ -1747,7 +1776,7 @@ describe("Photo preview before Save", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(preview);
     await user.click(screen.getByRole("button", { name: "World" }));
     await main().findByRole("heading", { name: /^Otto Brandt/ });
-    await waitFor(async () => expect(await shown()).toBe("saved"));
+    await waitFor(async () => expect(await shown()).toBe(SAVED));
     expect(api.setPhoto).not.toHaveBeenCalled();
   });
 
@@ -1762,8 +1791,10 @@ describe("Photo preview before Save", () => {
 
     await main().findByRole("heading", { name: /^Otto Brandt/ });
     expect(api.setPhoto).toHaveBeenCalledWith("otto-brandt", "/pics/new.png");
-    // The fake stores the source path as the photo's bytes.
-    await waitFor(async () => expect(await shown()).toBe("/pics/new.png"));
+    // A new version in the URL loads the new photo.
+    await waitFor(async () =>
+      expect(await shown()).toBe("photo://localhost/otto-brandt?size=full&v=1"),
+    );
   });
 
   it("a failed preview keeps the saved photo and the note, and Save still works", async () => {
@@ -1778,7 +1809,7 @@ describe("Photo preview before Save", () => {
     await expect(
       api.readPickedPhoto.mock.results[0].value,
     ).rejects.toBeDefined();
-    await waitFor(async () => expect(await shown()).toBe("saved"));
+    await waitFor(async () => expect(await shown()).toBe(SAVED));
     expect(main().getByText("New photo: new.png")).toBeInTheDocument();
     await user.click(main().getByRole("button", { name: "Save" }));
     await main().findByRole("heading", { name: /^Otto Brandt/ });
@@ -1813,7 +1844,7 @@ describe("Photo preview before Save", () => {
     await expect(
       api.readPickedPhoto.mock.results[0].value,
     ).rejects.toBeDefined();
-    await waitFor(async () => expect(await shown()).toBe("saved"));
+    await waitFor(async () => expect(await shown()).toBe(SAVED));
 
     // The file can now be read: picking it again shows it.
     store.files.set("/pics/new.png", ready);
@@ -1852,5 +1883,186 @@ describe("Photo preview before Save", () => {
     await user.click(main().getByRole("button", { name: "Save" }));
     await main().findByRole("heading", { name: /^Ada Byron/ });
     expect(api.setPhoto).toHaveBeenCalledWith("person-1", "/pics/ada.png");
+  });
+});
+
+describe("Photos, loading and coming back to World", () => {
+  const withPhotos = () => {
+    store.characters = [{ ...otto(), photo: "otto-brandt.png" }, rosa()];
+  };
+  const cardImage = (name: string) => card(name).querySelector("img");
+  const mainImages = () => [
+    ...screen.getByRole("main").querySelectorAll("img"),
+  ];
+
+  it("cards and table avatars load the card size, the sheet the full photo", async () => {
+    withPhotos();
+    const user = await openWorld();
+
+    expect(cardImage("Otto Brandt")).toHaveAttribute(
+      "src",
+      "photo://localhost/otto-brandt?size=card&v=0",
+    );
+    expect(cardImage("Otto Brandt")).toHaveAttribute("loading", "lazy");
+    expect(cardImage("Rosa Alvarez")).toBeNull();
+
+    await user.click(main().getByRole("button", { name: "Table" }));
+    const ottoRow = main().getAllByRole("row")[1];
+    expect(ottoRow.querySelector("img")).toHaveAttribute(
+      "src",
+      "photo://localhost/otto-brandt?size=card&v=0",
+    );
+
+    await user.click(
+      within(ottoRow).getByRole("button", { name: /^Otto Brandt/ }),
+    );
+    await main().findByRole("heading", { name: /^Otto Brandt/ });
+    expect(mainImages().map((img) => img.getAttribute("src"))).toEqual([
+      "photo://localhost/otto-brandt?size=full&v=0",
+    ]);
+  });
+
+  it("a changed photo gets a new URL on the hidden Notes page too", async () => {
+    store.characters = [{ ...otto(), photo: "otto-brandt.png" }];
+    store.meId = "otto-brandt";
+    render(<App />);
+    const user = userEvent.setup();
+    const meButton = await screen.findByRole("button", {
+      name: /^Otto Brandt/,
+    });
+    expect(meButton.querySelector("img")).toHaveAttribute(
+      "src",
+      "photo://localhost/otto-brandt?size=card&v=0",
+    );
+
+    // The new photo keeps the file name otto-brandt.png.
+    store.pick = "/pics/otto.png";
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(card("Otto Brandt"));
+    await user.click(main().getByRole("button", { name: "Edit details" }));
+    await user.click(main().getByRole("button", { name: "Change photo" }));
+    await user.click(main().getByRole("button", { name: "Save" }));
+    await main().findByRole("heading", { name: /^Otto Brandt/ });
+    expect(store.characters[0].photo).toBe("otto-brandt.png");
+
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    expect(
+      screen.getByRole("button", { name: /^Otto Brandt/ }).querySelector("img"),
+    ).toHaveAttribute("src", "photo://localhost/otto-brandt?size=card&v=1");
+  });
+
+  it("a photo that fails to load shows the initials", async () => {
+    withPhotos();
+    await openWorld();
+
+    fireEvent.error(cardImage("Otto Brandt") as HTMLImageElement);
+
+    expect(cardImage("Otto Brandt")).toBeNull();
+    expect(
+      card("Otto Brandt").querySelector(`.${styles.cardPhoto}`),
+    ).toHaveTextContent("OB");
+  });
+
+  it("coming back loads no photo again and keeps the search and the view", async () => {
+    withPhotos();
+    const user = await openWorld();
+    await user.click(main().getByRole("button", { name: "Table" }));
+    await user.type(
+      main().getByRole("searchbox", { name: "Search people" }),
+      "otto",
+    );
+    const before = mainImages();
+    expect(before.map((img) => img.getAttribute("src"))).toEqual([
+      "photo://localhost/otto-brandt?size=card&v=0",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(screen.getByRole("button", { name: "World" }));
+    // Showing World loads the people again; wait until that load is in.
+    await waitFor(() => expect(api.listPeople).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      await api.listPeople.mock.results[2].value;
+    });
+
+    expect(main().getByRole("table")).toBeVisible();
+    expect(
+      main().getByRole("searchbox", { name: "Search people" }),
+    ).toHaveValue("otto");
+    const after = mainImages();
+    expect(after).toHaveLength(1);
+    // The same element, with the same URL: the browser makes no new request.
+    expect(after[0]).toBe(before[0]);
+    expect(after[0]).toHaveAttribute(
+      "src",
+      "photo://localhost/otto-brandt?size=card&v=0",
+    );
+  });
+
+  it("says Loading people… until the first load ends", async () => {
+    store.characters = [otto()];
+    // biome-ignore lint/style/noNonNullAssertion: set by the fake
+    const real = api.listPeople.getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.listPeople.mockImplementationOnce(async () => {
+      await held;
+      return real();
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    expect(
+      main().getByRole("heading", { name: "People of interest" }),
+    ).toBeVisible();
+    expect(main().getByRole("button", { name: "Add person" })).toBeDisabled();
+    expect(main().getByText("Loading people…")).toBeVisible();
+
+    await act(async () => release());
+    await main().findByRole("button", { name: /^Otto Brandt/ });
+    expect(main().queryByText("Loading people…")).not.toBeInTheDocument();
+    expect(
+      main().getAllByRole("button", { name: "Add person" })[0],
+    ).toBeEnabled();
+  });
+
+  it("a saved edit shows in the sheet and in the list", async () => {
+    store.characters = [otto()];
+    const user = await openWorld();
+    await user.click(card("Otto Brandt"));
+    await user.click(main().getByRole("button", { name: "Edit details" }));
+    await user.clear(main().getByLabelText("Name"));
+    await user.type(main().getByLabelText("Name"), "Otto Kranz");
+    await user.click(main().getByRole("button", { name: "Save" }));
+
+    await main().findByRole("heading", { name: /^Otto Kranz/ });
+    await user.click(
+      main().getByRole("button", { name: "People of interest" }),
+    );
+    expect(cardNames()).toEqual(["Otto Kranz"]);
+  });
+
+  it("a form with changes keeps World on screen while Discard changes? is open", async () => {
+    const user = await openWorld();
+    await user.click(main().getAllByRole("button", { name: "Add person" })[0]);
+    await user.type(main().getByLabelText("Name"), "Ada");
+
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    expect(
+      discardDialog().getByRole("button", { name: "Cancel" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "World", pressed: true }),
+    ).toBeInTheDocument();
+    expect(main().getByLabelText("Name")).toHaveValue("Ada");
+
+    await user.click(discardDialog().getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.getByRole("button", { name: "World", pressed: true }),
+    ).toBeInTheDocument();
+    expect(main().getByLabelText("Name")).toBeVisible();
+    expect(main().getByLabelText("Name")).toHaveValue("Ada");
   });
 });

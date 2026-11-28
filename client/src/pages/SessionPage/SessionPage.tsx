@@ -26,8 +26,8 @@ import {
   sectionOf,
 } from "@/pages/SessionPage/useSessionPage";
 
-// The Session views. They unmount when another tab is shown; their state
-// lives in useSessionPage.
+// The Session views. Another tab hides them and stops their effects, and
+// their DOM and state stay. The app shell keeps their state in useSessionPage.
 
 export function SessionPageRail({ session }: { session: SessionView }) {
   return (

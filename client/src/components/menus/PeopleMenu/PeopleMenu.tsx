@@ -119,13 +119,13 @@ export function PeopleMenu({
       return { photoSaved };
     };
 
-  if (!people && !peopleError && !world && !worldError) return null;
-
+  // True until the first load of the people ends.
+  const peopleLoading = !people && !peopleError;
   const addButton = (
     <button
       type="button"
       className={styles.button}
-      disabled={!world}
+      disabled={!world || peopleLoading}
       onClick={() => setView({ screen: "add" })}
     >
       <Plus size={16} strokeWidth={1.75} aria-hidden />
@@ -146,8 +146,10 @@ export function PeopleMenu({
     );
   }
 
-  // A damaged file shows its error in place of the list.
+  // Until the first load ends the list says so. A damaged file shows its
+  // error in place of the list.
   if (!people || !world) {
+    const loading = peopleLoading || (!world && !worldError);
     return (
       <div className={styles.page}>
         <div className={styles.top}>
@@ -160,6 +162,7 @@ export function PeopleMenu({
             {message}
           </p>
         ))}
+        {loading && <p className={styles.loading}>Loading people…</p>}
       </div>
     );
   }

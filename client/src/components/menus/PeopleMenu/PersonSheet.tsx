@@ -193,6 +193,7 @@ export function PersonSheet({
             <PersonPhoto
               person={person}
               photoVersion={photoVersion}
+              size="full"
               className={styles.portrait}
             />
             <section className={styles.stats} aria-labelledby="sheet-stats">

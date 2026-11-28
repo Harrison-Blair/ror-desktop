@@ -374,29 +374,26 @@ describe("App frame", () => {
       expect(await shownText("Ada.md")).toBe("Hello!");
     });
 
-    it("stays on the note, with its edit, when the edit can't be saved before Settings opens", async () => {
+    it("opens Settings when the edit can't be saved; the note keeps its edit and saves later", async () => {
       notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
       const user = await editAda();
       diskFull = true;
 
       await user.click(screen.getByRole("button", { name: "Settings" }));
 
-      expect(await toast().findByText("Disk full.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
-      expect(
-        screen.queryByRole("heading", { name: "API Keys" }),
-      ).not.toBeInTheDocument();
-      expect(await shownText("Ada.md")).toBe("Hello!");
-
-      diskFull = false;
-      await user.click(screen.getByRole("button", { name: "Settings" }));
       expect(
         await screen.findByRole("heading", { name: "API Keys" }),
       ).toBeInTheDocument();
-      expect(disk).toEqual({ "Ada.md": "Hello!" });
+      await waitFor(() =>
+        expect(toast().getByText("Disk full.")).toBeInTheDocument(),
+      );
+      expect(disk).toEqual({ "Ada.md": "Hello" });
+
+      diskFull = false;
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      expect(await shownText("Ada.md")).toBe("Hello!");
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
     });
 
     it("saves a pending edit when World opens, and shows the note again on Notes", async () => {
@@ -413,21 +410,89 @@ describe("App frame", () => {
       expect(await shownText("Ada.md")).toBe("Hello!");
     });
 
-    it("stays on the note, with its edit, when the edit can't be saved before World opens", async () => {
+    it("opens World when the edit can't be saved; the note keeps its edit and saves later", async () => {
       notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
       const user = await editAda();
       diskFull = true;
 
       await user.click(screen.getByRole("button", { name: "World" }));
 
-      expect(await toast().findByText("Disk full.")).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Notes", pressed: true }),
+        screen.getByRole("button", { name: "World", pressed: true }),
       ).toBeInTheDocument();
+      // Hiding the editor can try the failed save once more, and a repeat
+      // toast replaces the first one.
+      await waitFor(() =>
+        expect(toast().getByText("Disk full.")).toBeInTheDocument(),
+      );
+      expect(disk).toEqual({ "Ada.md": "Hello" });
+
+      diskFull = false;
+      await user.click(screen.getByRole("button", { name: "Notes" }));
+      expect(await shownText("Ada.md")).toBe("Hello!");
+      await user.click(screen.getByRole("button", { name: "World" }));
+      await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
+    });
+
+    it("shows World before a slow save of the open note ends", async () => {
+      notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
+      const user = await editAda();
+      let finish = () => {};
+      slowWrite = new Promise((resolve) => {
+        finish = resolve;
+      });
+
+      await user.click(screen.getByRole("button", { name: "World" }));
+
+      expect(
+        screen.getByRole("button", { name: "World", pressed: true }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("region", { name: "World rail panel" }),
+      ).toBeInTheDocument();
+      expect(disk).toEqual({ "Ada.md": "Hello" });
+      await act(async () => finish());
+      await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
+    });
+
+    it("shows Settings before a slow save of the open note ends", async () => {
+      notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
+      const user = await editAda();
+      let finish = () => {};
+      slowWrite = new Promise((resolve) => {
+        finish = resolve;
+      });
+
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+
+      expect(
+        screen.getByRole("heading", { name: "API Keys" }),
+      ).toBeInTheDocument();
+      expect(disk).toEqual({ "Ada.md": "Hello" });
+      await act(async () => finish());
+      await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
+    });
+
+    it("keeps the unsaved edit through Notes, World and Notes, and saves it", async () => {
+      notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
+      const user = await editAda();
+      let finish = () => {};
+      slowWrite = new Promise((resolve) => {
+        finish = resolve;
+      });
+
+      await user.click(screen.getByRole("button", { name: "World" }));
+      await user.click(screen.getByRole("button", { name: "Notes" }));
+
+      // The save still runs: the disk has the old text.
+      expect(disk).toEqual({ "Ada.md": "Hello" });
+      expect(await shownText("Ada.md")).toBe("Hello!");
+      await act(async () => finish());
+      await waitFor(() => expect(disk).toEqual({ "Ada.md": "Hello!" }));
       expect(await shownText("Ada.md")).toBe("Hello!");
     });
 
-    it("does not open Settings after a slow save when another rail button was clicked meanwhile", async () => {
+    it("ends on Notes when Notes is clicked right after Settings, and the slow save still lands", async () => {
       notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
       const user = await editAda();
       let finish = () => {};
@@ -449,7 +514,7 @@ describe("App frame", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("does not open World after a slow save when another rail button was clicked meanwhile", async () => {
+    it("ends on Notes when Notes is clicked right after World, and the slow save still lands", async () => {
       notesList = [{ kind: "file", name: "Ada.md", path: "Ada.md" }];
       const user = await editAda();
       let finish = () => {};

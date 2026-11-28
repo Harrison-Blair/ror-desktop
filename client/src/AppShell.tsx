@@ -6,7 +6,7 @@ import {
   Settings,
   Users,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import styles from "@/App.module.css";
 import { ConfirmDialog } from "@/components/ConfirmDialog/ConfirmDialog";
 import {
@@ -68,7 +68,7 @@ export function AppShell() {
   // Settings takes over the rail panel and the main panel while it is open.
   const [settings, setSettings] = useState<SettingsPage | null>(null);
   // Counts the rail clicks that change the main panel: a click that waits
-  // for a save gives way to a newer one.
+  // for a "Discard changes?" answer gives way to a newer one.
   const railClicks = useRef(0);
   const [railPanelOpen, setRailPanelOpen] = useState(true);
   const [sidePanel, setSidePanel] = useState<SidePanelId | null>(null);
@@ -180,13 +180,13 @@ export function AppShell() {
           setSettings(null);
           return;
         }
-        // Settings replaces the editor, so the open note's edit is saved
-        // first. A failed save keeps the editor and its text.
-        if (!(await notes.flush())) return;
         if (!(await leavePersonForms())) return;
         if (click !== railClicks.current) return;
         setSettings("providers");
         setRailPanelOpen(true);
+        // Settings hides the editor, so the open note's edit is saved after
+        // the switch. A failed save shows a toast and keeps the text.
+        notes.flush();
       },
     },
   ];
@@ -206,24 +206,31 @@ export function AppShell() {
     (await session.leave()) &&
     (await notes.leaveCharacterEdit());
 
-  // Shows a tab, and on World the sheet of `personId` when given. World and
-  // Session replace the editor, so the open note's edit is saved first; a
-  // failed save keeps the editor and its text. Resolves false when the tab
-  // wasn't shown.
+  // Shows a tab, and on World the sheet of `personId` when given. The tab
+  // shows at once; the open note's edit is saved and the data reloads after
+  // the switch. A failed save shows a toast and keeps the editor's text.
+  // Resolves false when the tab wasn't shown.
   const showTab = async (id: string, personId?: string) => {
     const click = ++railClicks.current;
-    if (id !== "notes" && !(await notes.flush())) return false;
     if (!(await leavePersonForms())) return false;
     if (click !== railClicks.current) return false;
-    // The files may have been fixed or changed since the last load.
-    if (id !== "notes") reloadPeople();
-    if (id === "session") table.reload();
     if (personId !== undefined) world.openPerson(personId);
     setSettings(null);
     setActiveId(id);
     setRailPanelOpen(true);
+    if (id !== "notes") {
+      // World and Session hide the editor.
+      notes.flush();
+      // The files may have been fixed or changed since the last load.
+      reloadPeople();
+    }
+    if (id === "session") table.reload();
     return true;
   };
+
+  // A page keeps its views, with their DOM and state, while it is hidden.
+  const mode = (id: string) =>
+    settings === null && activeId === id ? "visible" : "hidden";
 
   const selectRailItem = (id: string) => {
     if (settings === null && id === activeId) {
@@ -267,15 +274,15 @@ export function AppShell() {
         {settings !== null && (
           <SettingsPageRail page={settings} onSelect={setSettings} />
         )}
-        {settings === null && activeId === "notes" && (
+        <Activity mode={mode("notes")}>
           <NotesPageRail notes={notes.view} people={people} />
-        )}
-        {settings === null && activeId === "world" && (
+        </Activity>
+        <Activity mode={mode("world")}>
           <WorldPageRail world={world.view} />
-        )}
-        {settings === null && activeId === "session" && (
+        </Activity>
+        <Activity mode={mode("session")}>
           <SessionPageRail session={session.view} />
-        )}
+        </Activity>
       </RailPanel>
       <MainPanel
         overlay={
@@ -287,24 +294,25 @@ export function AppShell() {
           />
         }
       >
-        {settings !== null ? (
-          <SettingsPageMain page={settings} />
-        ) : activeId === "world" ? (
+        {settings !== null && <SettingsPageMain page={settings} />}
+        <Activity mode={mode("world")}>
           <WorldPageMain world={world.view} people={people} />
-        ) : activeId === "session" ? (
+        </Activity>
+        <Activity mode={mode("session")}>
           <SessionPageMain
             session={session.view}
             table={table}
             people={people}
           />
-        ) : (
+        </Activity>
+        <Activity mode={mode("notes")}>
           <NotesPageMain
             notes={notes.view}
             people={people}
             prefs={world.view.prefs}
             setPrefs={world.view.setPrefs}
           />
-        )}
+        </Activity>
       </MainPanel>
       <SidePanel
         open={panelOpen}

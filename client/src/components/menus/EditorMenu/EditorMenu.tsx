@@ -242,20 +242,26 @@ function NoteEditor({ ref, path, name, raw, onOpenLink }: NoteEditorProps) {
 
   useEffect(() => {
     alive.current = true;
-    const read = ++reads.current;
-    readNote(path).then(
-      (disk) => {
-        if (!alive.current || read !== reads.current) return;
-        latest.current = disk;
-        setText(disk);
-        readMissed();
-      },
-      (e) => {
-        if (!alive.current || read !== reads.current) return;
-        setFailed(true);
-        notify({ kind: "error", message: errorMessage(e) });
-      },
-    );
+    if (latest.current !== undefined) {
+      // Shown again after a hidden tab: the text is kept, and the save that
+      // hiding started can still run, so only an outside change is read.
+      reload();
+    } else {
+      const read = ++reads.current;
+      readNote(path).then(
+        (disk) => {
+          if (!alive.current || read !== reads.current) return;
+          latest.current = disk;
+          setText(disk);
+          readMissed();
+        },
+        (e) => {
+          if (!alive.current || read !== reads.current) return;
+          setFailed(true);
+          notify({ kind: "error", message: errorMessage(e) });
+        },
+      );
+    }
     const unlisten = onNotesChanged(reload);
 
     return () => {

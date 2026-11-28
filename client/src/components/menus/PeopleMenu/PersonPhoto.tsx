@@ -1,11 +1,11 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { initials } from "@/lib/people";
-import { type Character, readPhoto, readPickedPhoto } from "@/lib/peopleApi";
+import { type Character, photoUrl, readPickedPhoto } from "@/lib/peopleApi";
 import styles from "./PeopleMenu.module.css";
 
-// The app has no asset protocol, so a photo is read as bytes and shown from
-// a blob URL. Sets the URL once the bytes come, and returns the cleanup that
-// revokes it. A failed read leaves no URL.
+// A picked image is read as bytes and shown from a blob URL. Sets the URL
+// once the bytes come, and returns the cleanup that revokes it. A failed
+// read leaves no URL.
 function showBytes(bytes: Promise<ArrayBuffer>, setUrl: (url: string) => void) {
   let made: string | undefined;
   let stale = false;
@@ -23,21 +23,8 @@ function showBytes(bytes: Promise<ArrayBuffer>, setUrl: (url: string) => void) {
   };
 }
 
-// The saved photo's URL. Undefined while it loads, without a photo, or when
-// it can't be read.
-function usePhotoUrl(id: string, photo: string | null, version: number) {
-  const [url, setUrl] = useState<string>();
-  // `version` reloads a photo that was replaced under the same name.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
-  useEffect(() => {
-    setUrl(undefined);
-    if (photo === null) return;
-    return showBytes(readPhoto(id), setUrl);
-  }, [id, photo, version]);
-  return url;
-}
-
-// The URL of a picked, unsaved image. Undefined in the same cases.
+// The URL of a picked, unsaved image. Undefined while it loads, without a
+// pick, or when it can't be read.
 function usePickedUrl(path: string | null, pick: number) {
   const [url, setUrl] = useState<string>();
   // `pick` reads the file again when the same path is picked again: the file
@@ -51,13 +38,15 @@ function usePickedUrl(path: string | null, pick: number) {
   return url;
 }
 
-// The photo, or the initials of the name when there is none. `picked` is a
-// newly picked image: it shows in place of the saved photo once it is read.
+// The photo, or the initials of the name when there is none or it fails to
+// load. `size` is "card" for small uses and "full" for portraits. `picked` is
+// a newly picked image: it shows in place of the saved photo once it is read.
 // `pick` counts the picks, so that a new pick of the same path shows the
 // file as it is now. `empty` shows when there is no photo and no name.
 export function PersonPhoto({
   person,
   photoVersion,
+  size,
   className,
   picked = null,
   pick = 0,
@@ -65,17 +54,27 @@ export function PersonPhoto({
 }: {
   person: Pick<Character, "id" | "name" | "photo">;
   photoVersion: number;
+  size: "card" | "full";
   className: string;
   picked?: string | null;
   pick?: number;
   empty?: ReactNode;
 }) {
-  const saved = usePhotoUrl(person.id, person.photo, photoVersion);
+  const saved =
+    person.photo === null ? undefined : photoUrl(person.id, size, photoVersion);
   const url = usePickedUrl(picked, pick) ?? saved;
+  // The URL that failed to load, so a new URL is tried again.
+  const [failed, setFailed] = useState<string>();
   return (
     <span className={className} aria-hidden="true">
-      {url ? (
-        <img className={styles.photoImage} src={url} alt="" />
+      {url && url !== failed ? (
+        <img
+          className={styles.photoImage}
+          src={url}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(url)}
+        />
       ) : person.name.trim() ? (
         initials(person.name)
       ) : (
