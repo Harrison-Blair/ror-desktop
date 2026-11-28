@@ -136,6 +136,7 @@ export function openNote(path, key, done) {
 // - maxFrameGapMs: the largest time between frames in the window after the
 //   click. The window closes at the first frame after `windowMs`, so a frozen
 //   stretch across the end counts.
+// - maxUiStallMs: the longest round trip of the UI-thread probe (below).
 // - ipc: the calls that start after the click and end within `windowMs`.
 // - On Notes: editorMs, when the editor shows the open note's text again.
 // - On Session: the visible headings, to record what it shows.
@@ -178,7 +179,8 @@ export function measureSwitch(label, windowMs, noteKey, done) {
   const ipcOf = (pick) => {
     const ipc = {};
     for (const call of calls) {
-      if (call.start < t0 || call.end === null || !pick(call)) continue;
+      if (call.start < t0 || call.end === null || call.cmd === PROBE) continue;
+      if (!pick(call)) continue;
       ipc[call.cmd] ??= { count: 0, ms: 0, errors: 0 };
       ipc[call.cmd].count++;
       ipc[call.cmd].ms += call.end - call.start;
@@ -267,10 +269,31 @@ export function measureSwitch(label, windowMs, noteKey, done) {
     else windowClosed = true;
   };
 
+  // The UI-thread probe: a plain sync command, one call at a time, 16 ms
+  // apart, over the window. Sync commands run on the main thread on Linux,
+  // so a call waits while that thread is busy. A page timer does not delay
+  // it.
+  const PROBE = "plugin:app|version";
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  const probe = async () => {
+    let max = 0;
+    let count = 0;
+    while (performance.now() - t0 < windowMs) {
+      const start = performance.now();
+      await invoke(PROBE);
+      max = Math.max(max, performance.now() - start);
+      count++;
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    return { max, count };
+  };
+
   const measure = async () => {
+    const probed = probe();
     if (!(await until(() => windowClosed && paint !== null, 15000))) {
       throw new Error(`${label} did not show within 15 s.`);
     }
+    const stall = await probed;
     observer.disconnect();
     const windowEnd = t0 + windowMs;
     const times = [t0, ...frames];
@@ -279,6 +302,8 @@ export function measureSwitch(label, windowMs, noteKey, done) {
       paintMs: paint - t0,
       maxFrameGapMs: Math.max(...gaps),
       frames: frames.length,
+      maxUiStallMs: stall.max,
+      probeCalls: stall.count,
       ipc: ipcOf((call) => call.end <= windowEnd),
     };
     if (world) {
@@ -302,9 +327,16 @@ export function measureSwitch(label, windowMs, noteKey, done) {
     result.ipcUnfinished = calls.filter(
       (call) => call.start >= t0 && call.end === null,
     ).length;
-    const ends = calls.filter((c) => c.start >= t0 && c.end > windowEnd);
+    const own = calls.filter(
+      (c) => c.start >= t0 && c.end !== null && c.cmd !== PROBE,
+    );
+    const ends = own.filter((c) => c.end > windowEnd);
     result.lastLateIpcEndMs = ends.length
       ? Math.max(...ends.map((c) => c.end)) - t0
+      : null;
+    // From the click to the end of the last call of the switch.
+    result.ipcWallMs = own.length
+      ? Math.max(...own.map((c) => c.end)) - t0
       : null;
     if (world) {
       // Settled: every image on screen is complete, and the counts held for

@@ -164,6 +164,9 @@ Notes → World → Notes → World → Session → World → Notes,
 one warm-up cycle and then 5 measured cycles. For each switch it records the
 time from the click to the first paint of the new tab, the largest gap
 between frames in the 2 s after the click (up to the first frame after it),
+the longest UI-thread stall (the slowest round trip of `plugin:app|version`,
+a sync command sent one at a time during the 2 s), the time until the last
+IPC call of the switch ends,
 the IPC calls within the 2 s and after it, and on World the card photos. An
 IPC time is the sum of the call durations, not wall time. Before and after
 the run it checks that your real files did not change, and it fails if they

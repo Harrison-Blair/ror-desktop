@@ -287,7 +287,7 @@ async function measure(session, opts, notesDir) {
         ? `, on-screen photos ${result.photos.onScreen.loaded}/${result.photos.onScreen.images}, all settled ${result.photosSettled.loaded}/${result.photosSettled.images}`
         : "";
       console.log(
-        `${cycle === 0 ? "warm-up" : `cycle ${cycle}`} ${transition}: ${result.paintMs.toFixed(0)} ms, frame gap ${result.maxFrameGapMs.toFixed(0)} ms${photos}`,
+        `${cycle === 0 ? "warm-up" : `cycle ${cycle}`} ${transition}: ${result.paintMs.toFixed(0)} ms, frame gap ${result.maxFrameGapMs.toFixed(0)} ms, UI stall ${result.maxUiStallMs.toFixed(0)} ms${photos}`,
       );
       await sleep(opts.idle);
       from = to;
@@ -299,6 +299,7 @@ async function measure(session, opts, notesDir) {
 
 async function main() {
   const opts = options();
+  const startedAt = new Date().toISOString();
   onPath("xvfb-run");
   onPath("tauri-driver");
   executable(NATIVE_DRIVER, "WebKitWebDriver");
@@ -374,7 +375,7 @@ async function main() {
     const loadEnd = loadavg()[0];
     const summary = summarize(samples);
     const result = {
-      startedAt: new Date().toISOString(),
+      startedAt,
       binary,
       binaryModified: statSync(binary).mtime.toISOString(),
       checkout: opts.binary

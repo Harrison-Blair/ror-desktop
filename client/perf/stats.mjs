@@ -38,11 +38,15 @@ export function summarize(samples) {
   for (const [transition, group] of groups) {
     const paint = group.map((s) => s.paintMs);
     const gap = group.map((s) => s.maxFrameGapMs);
+    const stall = group.map((s) => s.maxUiStallMs);
+    const walls = group.map((s) => s.ipcWallMs).filter((v) => v != null);
     const ends = group.map((s) => s.lastLateIpcEndMs).filter((v) => v != null);
     const entry = {
       samples: group.length,
       paintMs: { median: median(paint), max: Math.max(...paint) },
       maxFrameGapMs: { median: median(gap), max: Math.max(...gap) },
+      maxUiStallMs: { median: median(stall), max: Math.max(...stall) },
+      ipcWallMs: walls.length ? { median: median(walls) } : null,
       ipc: medianIpc(group.map((s) => s.ipc)),
       ipcAfterWindow: medianIpc(group.map((s) => s.ipcAfterWindow)),
       ipcUnfinished: Math.max(...group.map((s) => s.ipcUnfinished)),
@@ -95,9 +99,11 @@ export function formatTable(summary) {
       "median ms",
       "max ms",
       "max frame gap ms (median/max)",
+      "max UI stall ms (median/max)",
       "content ms (World list / Notes editor)",
       "IPC within 2 s (median per switch)",
       "IPC after 2 s",
+      "IPC wall ms",
       "on-screen photos loaded/total when the window closes",
       "all photos loaded/total settled",
     ],
@@ -109,6 +115,7 @@ export function formatTable(summary) {
       ms(s.paintMs.median),
       ms(s.paintMs.max),
       `${ms(s.maxFrameGapMs.median)}/${ms(s.maxFrameGapMs.max)}`,
+      `${ms(s.maxUiStallMs.median)}/${ms(s.maxUiStallMs.max)}`,
       ms((s.listMs ?? s.editorMs)?.median),
       ipcText(s.ipc),
       late === "none"
@@ -116,6 +123,7 @@ export function formatTable(summary) {
         : `${late}; last ends at ${ms(s.lastLateIpcEndMs?.median)} ms${
             s.ipcUnfinished ? `; ${s.ipcUnfinished} unfinished` : ""
           }`,
+      ms(s.ipcWallMs?.median),
       s.photos
         ? `${rangeText(s.photos.onScreenLoaded)}/${s.photos.onScreenImages}`
         : "-",
