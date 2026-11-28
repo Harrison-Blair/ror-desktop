@@ -1,6 +1,7 @@
 //! People of interest and the world they live in: `characters.json`,
 //! `world.json` and the `photos/` folder in the app data folder. The id of
-//! this device's character is kept in the config.
+//! this device's character is kept in the config. Card thumbnails are kept in
+//! `photos/thumbs/`.
 
 use crate::config;
 use serde::de::DeserializeOwned;
@@ -9,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tauri::http::{header, Request, Response as HttpResponse, StatusCode};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -156,6 +158,9 @@ impl Paths {
     }
     fn photos(&self) -> PathBuf {
         self.data.join("photos")
+    }
+    fn thumb(&self, id: &str) -> Option<PathBuf> {
+        is_file_name(id).then(|| self.photos().join("thumbs").join(format!("{id}.jpg")))
     }
 }
 
@@ -480,9 +485,22 @@ fn remove_photo(paths: &Paths, name: &str) -> Result<()> {
     let Some(path) = photo_path(paths, name) else {
         return Ok(());
     };
-    match fs::remove_file(&path) {
+    remove_file(&path, "photo")
+}
+
+/// Deletes the character's thumbnail, so the next card request makes it again.
+fn remove_thumb(paths: &Paths, id: &str) -> Result<()> {
+    match paths.thumb(id) {
+        Some(path) => remove_file(&path, "thumbnail"),
+        None => Ok(()),
+    }
+}
+
+/// Deletes a file. A file that is already gone is not an error.
+fn remove_file(path: &Path, what: &str) -> Result<()> {
+    match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!(
-            "Couldn't delete the photo {}: {e}.",
+            "Couldn't delete the {what} {}: {e}.",
             path.display()
         )),
         _ => Ok(()),
@@ -569,6 +587,7 @@ pub fn delete(paths: &Paths, id: &str) -> Result<()> {
         }
         return Err(e);
     }
+    remove_thumb(paths, id).map_err(|e| format!("{name} was deleted, but: {e}"))?;
     if let Some((_, aside)) = staged {
         fs::remove_file(&aside).map_err(|e| {
             format!(
@@ -654,23 +673,108 @@ pub fn set_photo(paths: &Paths, id: &str, source: &Path) -> Result<Character> {
             Err(u) => format!("{e} The photo file {} is now wrong: {u}.", target.display()),
         });
     }
+    let changed = |e| format!("The photo was changed, but: {e}");
+    remove_thumb(paths, id).map_err(changed)?;
     if let Some(old) = old.filter(|old| *old != name) {
-        remove_photo(paths, &old).map_err(|e| format!("The photo was changed, but: {e}"))?;
+        remove_photo(paths, &old).map_err(changed)?;
     }
     Ok(updated)
 }
 
-/// The bytes of the character's photo.
-pub fn read_photo(paths: &Paths, id: &str) -> Result<Vec<u8>> {
+/// The length of the shorter side of a card thumbnail.
+const THUMB_SIDE: u32 = 128;
+
+/// Answers a `photo` URL request: `/<id>?size=card` is the JPEG thumbnail
+/// and `/<id>?size=full` is the photo file. Other query values are ignored.
+pub fn photo_response(paths: &Paths, request: &Request<Vec<u8>>) -> HttpResponse<Vec<u8>> {
+    let respond = |status: StatusCode, content_type: &str, body: Vec<u8>| {
+        HttpResponse::builder()
+            .status(status)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::CONTENT_TYPE, content_type)
+            .body(body)
+            .unwrap()
+    };
+    let missing = || respond(StatusCode::NOT_FOUND, "text/plain", Vec::new());
+    let failed = |e: String| {
+        eprintln!("Couldn't load a photo: {e}");
+        respond(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", Vec::new())
+    };
+    let uri = request.uri();
+    let id = uri.path().strip_prefix('/').unwrap_or_default();
+    let size = uri
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("size="));
+    let card = match size {
+        Some("card") => true,
+        Some("full") => false,
+        _ => return missing(),
+    };
+
+    // Under the lock, so a thumbnail is never made from a photo that a change
+    // is replacing.
     let _guard = lock();
-    let name = read_characters(paths)?
+    let thumb = match paths.thumb(id) {
+        Some(thumb) => thumb,
+        None => return missing(),
+    };
+    if card {
+        match fs::read(&thumb) {
+            Ok(bytes) => return respond(StatusCode::OK, "image/jpeg", bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return failed(format!("{}: {e}", thumb.display())),
+        }
+    }
+    let characters = match read_characters(paths) {
+        Ok(characters) => characters,
+        Err(e) => return failed(e),
+    };
+    let Some(name) = characters
         .into_iter()
         .find(|c| c.id == id)
-        .ok_or_else(not_found)?
-        .photo
-        .ok_or("This character has no photo.")?;
-    let path = photo_path(paths, &name).ok_or("This character has no photo.")?;
-    fs::read(path).map_err(|e| format!("Couldn't read the photo: {e}."))
+        .and_then(|c| c.photo)
+    else {
+        return missing();
+    };
+    let Some(path) = photo_path(paths, &name) else {
+        return missing();
+    };
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) => return failed(format!("{}: {e}", path.display())),
+    };
+    if !card {
+        let content_type = match name.rsplit('.').next() {
+            Some("png") => "image/png",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => "image/jpeg",
+        };
+        return respond(StatusCode::OK, content_type, bytes);
+    }
+    let made = make_thumb(&bytes).map_err(|e| format!("{}: {e}", path.display()));
+    let made = match made {
+        Ok(made) => made,
+        Err(e) => return failed(e),
+    };
+    if let Err(e) = write_atomic(&thumb, &made) {
+        return failed(format!("{}: {e}", thumb.display()));
+    }
+    respond(StatusCode::OK, "image/jpeg", made)
+}
+
+/// A JPEG copy of the image whose shorter side is `THUMB_SIDE` pixels.
+fn make_thumb(bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
+    let image = image::load_from_memory(bytes)?;
+    let (w, h) = (image.width() as u64, image.height() as u64);
+    let short = w.min(h);
+    let scale = |side: u64| ((side * THUMB_SIDE as u64 + short / 2) / short).max(1) as u32;
+    let small = image.thumbnail_exact(scale(w), scale(h));
+    let mut out = io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Jpeg)?;
+    Ok(out.into_inner())
 }
 
 pub fn get_world(paths: &Paths) -> Result<World> {
@@ -724,32 +828,32 @@ pub(crate) fn app_paths(app: &AppHandle) -> Result<Paths> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_list(app: AppHandle) -> Result<People> {
     list(&app_paths(&app)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_create(app: AppHandle, fields: CharacterFields) -> Result<Character> {
     create(&app_paths(&app)?, fields)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_update(app: AppHandle, id: String, fields: CharacterFields) -> Result<Character> {
     update(&app_paths(&app)?, &id, fields)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_delete(app: AppHandle, id: String) -> Result<()> {
     delete(&app_paths(&app)?, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_set_me(app: AppHandle, id: String) -> Result<()> {
     set_me(&app_paths(&app)?, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_clear_me(app: AppHandle) -> Result<()> {
     clear_me(&app_paths(&app)?)
 }
@@ -800,7 +904,7 @@ pub async fn people_choose_photo(
     Ok(Some(text))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_read_picked_photo(
     picked: State<'_, PickedPhoto>,
     source: String,
@@ -808,27 +912,22 @@ pub fn people_read_picked_photo(
     Ok(Response::new(picked.read(&source)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn people_set_photo(app: AppHandle, id: String, source: String) -> Result<Character> {
     set_photo(&app_paths(&app)?, &id, Path::new(&source))
 }
 
-#[tauri::command]
-pub fn people_read_photo(app: AppHandle, id: String) -> Result<Response> {
-    Ok(Response::new(read_photo(&app_paths(&app)?, &id)?))
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn world_get(app: AppHandle) -> Result<World> {
     get_world(&app_paths(&app)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn world_set_game_date(app: AppHandle, date: String) -> Result<World> {
     set_game_date(&app_paths(&app)?, &date)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn world_update(app: AppHandle, world: World) -> Result<World> {
     update_world(&app_paths(&app)?, world)
 }
@@ -853,6 +952,51 @@ mod tests {
             name: name.to_string(),
             ..Default::default()
         }
+    }
+
+    // Requests a `photo` URL. Every answer must forbid caching.
+    fn photo(paths: &Paths, url: &str) -> HttpResponse<Vec<u8>> {
+        let request = Request::builder().uri(url).body(Vec::new()).unwrap();
+        let response = photo_response(paths, &request);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "no-store",
+            "{url}"
+        );
+        response
+    }
+
+    fn photo_status(paths: &Paths, id: &str, size: &str) -> u16 {
+        photo(paths, &format!("photo://localhost/{id}?size={size}&v=1"))
+            .status()
+            .as_u16()
+    }
+
+    fn full_photo(paths: &Paths, id: &str) -> Vec<u8> {
+        let response = photo(paths, &format!("photo://localhost/{id}?size=full&v=1"));
+        assert_eq!(response.status(), 200);
+        response.into_body()
+    }
+
+    // The JPEG card thumbnail, and its width and height.
+    fn card(paths: &Paths, url: &str) -> (Vec<u8>, (u32, u32)) {
+        let response = photo(paths, url);
+        assert_eq!(response.status(), 200, "{url}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        let bytes = response.into_body();
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Jpeg
+        );
+        let size = image::load_from_memory(&bytes).unwrap();
+        (bytes, (size.width(), size.height()))
+    }
+
+    // A PNG with an alpha channel, which JPEG can't hold.
+    fn png(file: &Path, width: u32, height: u32) {
+        image::RgbaImage::from_pixel(width, height, image::Rgba([200, 30, 30, 128]))
+            .save(file)
+            .unwrap();
     }
 
     fn saved_json(file: &Path) -> serde_json::Value {
@@ -985,7 +1129,7 @@ mod tests {
         current["photo"] = json!(null);
         let original = json!({"characters": [legacy, current.clone()]});
         fs::write(paths.characters(), original.to_string()).unwrap();
-        assert_eq!(read_photo(&paths, "a").unwrap(), b"photo");
+        assert_eq!(full_photo(&paths, "a"), b"photo");
         let saved = saved_json(&paths.characters());
         assert_eq!(
             saved["characters"][0]["stats"],
@@ -1264,7 +1408,8 @@ mod tests {
             assert!(delete(&paths, "a").is_err(), "{text}");
             assert!(set_me(&paths, "a").is_err(), "{text}");
             assert!(set_photo(&paths, "a", &image).is_err(), "{text}");
-            assert!(read_photo(&paths, "a").is_err(), "{text}");
+            assert_eq!(photo_status(&paths, "a", "full"), 500, "{text}");
+            assert_eq!(photo_status(&paths, "a", "card"), 500, "{text}");
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
             assert!(!paths.config_file.exists());
             assert!(!paths.photos().exists());
@@ -1328,14 +1473,14 @@ mod tests {
         let png_name = format!("{}.png", ada.id);
         assert_eq!(with_png.photo.as_deref(), Some(png_name.as_str()));
         assert_eq!(fs::read(paths.photos().join(&png_name)).unwrap(), b"first");
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"first");
+        assert_eq!(full_photo(&paths, &ada.id), b"first");
         assert!(png.exists());
 
         let with_jpg = set_photo(&paths, &ada.id, &jpg).unwrap();
         let jpg_name = format!("{}.jpeg", ada.id);
         assert_eq!(with_jpg.photo.as_deref(), Some(jpg_name.as_str()));
         assert!(!paths.photos().join(&png_name).exists());
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"second");
+        assert_eq!(full_photo(&paths, &ada.id), b"second");
         assert_eq!(list(&paths).unwrap().characters, vec![with_jpg]);
 
         delete(&paths, &ada.id).unwrap();
@@ -1357,10 +1502,7 @@ mod tests {
         );
         assert_eq!(set_photo(&paths, "nobody", &png), Err(not_found()));
         assert!(set_photo(&paths, &ada.id, &temp.path().join("gone.png")).is_err());
-        assert_eq!(
-            read_photo(&paths, &ada.id),
-            Err("This character has no photo.".to_string())
-        );
+        assert_eq!(photo_status(&paths, &ada.id, "full"), 404);
         assert!(!paths.photos().exists());
     }
 
@@ -1589,7 +1731,7 @@ mod tests {
             .unwrap_err()
             .starts_with("Couldn't tell which character is yours"));
         assert_eq!(read_characters(&paths).unwrap().len(), 1);
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"png");
+        assert_eq!(full_photo(&paths, &ada.id), b"png");
         assert_eq!(
             fs::read_to_string(&paths.config_file).unwrap(),
             "{ not json"
@@ -1610,7 +1752,7 @@ mod tests {
         assert!(error.starts_with("Couldn't delete the photo"), "{error}");
         assert!(error.ends_with("Ada was not deleted."), "{error}");
         assert_eq!(list(&paths).unwrap().characters.len(), 1);
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"png");
+        assert_eq!(full_photo(&paths, &ada.id), b"png");
 
         // Once the way is clear, the delete can be tried again.
         fs::remove_dir_all(&aside).unwrap();
@@ -1631,7 +1773,7 @@ mod tests {
 
         assert!(delete(&paths, &ada.id).is_err());
         assert_eq!(fs::read_to_string(paths.characters()).unwrap(), before);
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"png");
+        assert_eq!(full_photo(&paths, &ada.id), b"png");
         let aside = paths.photos().join(format!("{}.png.deleting", ada.id));
         assert!(!aside.exists());
     }
@@ -1669,7 +1811,7 @@ mod tests {
         block(&paths.data.join("characters.json.tmp"));
 
         assert!(set_photo(&paths, &ada.id, &second).is_err());
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"first");
+        assert_eq!(full_photo(&paths, &ada.id), b"first");
         assert_eq!(fs::read_to_string(paths.characters()).unwrap(), before);
     }
 
@@ -1703,7 +1845,7 @@ mod tests {
             error.starts_with("The photo was changed, but: Couldn't delete the photo"),
             "{error}"
         );
-        assert_eq!(read_photo(&paths, &ada.id).unwrap(), b"gif");
+        assert_eq!(full_photo(&paths, &ada.id), b"gif");
     }
 
     fn job(name: &str, start: &str, end: Option<&str>) -> Job {
@@ -1915,5 +2057,137 @@ mod tests {
         assert_eq!(picked.read(&text(&second)).unwrap(), b"second");
         // Only the last pick counts.
         assert!(picked.read(&text(&first)).is_err());
+    }
+
+    #[test]
+    fn a_card_thumbnail_is_made_on_the_first_request_and_kept() {
+        let (temp, paths) = setup();
+        let ada = create(&paths, named("Ada")).unwrap();
+        let image = temp.path().join("ada.png");
+        png(&image, 300, 200);
+        set_photo(&paths, &ada.id, &image).unwrap();
+        let thumb = paths
+            .photos()
+            .join("thumbs")
+            .join(format!("{}.jpg", ada.id));
+        assert!(!thumb.exists());
+
+        let url = format!("photo://localhost/{}?size=card&v=1", ada.id);
+        let (bytes, size) = card(&paths, &url);
+        assert_eq!(size, (192, 128));
+        assert_eq!(fs::read(&thumb).unwrap(), bytes);
+
+        // Later requests, in the Windows form too, send the saved file.
+        fs::write(&thumb, b"saved").unwrap();
+        let windows = format!("http://photo.localhost/{}?size=card&v=2", ada.id);
+        assert_eq!(photo(&paths, &windows).into_body(), b"saved");
+    }
+
+    #[test]
+    fn a_replaced_photo_gets_a_new_thumbnail() {
+        let (temp, paths) = setup();
+        let ada = create(&paths, named("Ada")).unwrap();
+        let wide = temp.path().join("wide.png");
+        let tall = temp.path().join("tall.png");
+        png(&wide, 300, 200);
+        png(&tall, 200, 300);
+        let url = format!("photo://localhost/{}?size=card", ada.id);
+
+        set_photo(&paths, &ada.id, &wide).unwrap();
+        assert_eq!(card(&paths, &url).1, (192, 128));
+        // The same file name, so only the thumbnail delete makes it new.
+        set_photo(&paths, &ada.id, &tall).unwrap();
+        assert_eq!(card(&paths, &url).1, (128, 192));
+    }
+
+    #[test]
+    fn a_deleted_character_loses_its_thumbnail() {
+        let (temp, paths) = setup();
+        let ada = create(&paths, named("Ada")).unwrap();
+        let image = temp.path().join("ada.png");
+        png(&image, 128, 128);
+        set_photo(&paths, &ada.id, &image).unwrap();
+        let url = format!("photo://localhost/{}?size=card", ada.id);
+        assert_eq!(card(&paths, &url).1, (128, 128));
+
+        delete(&paths, &ada.id).unwrap();
+        assert_eq!(
+            fs::read_dir(paths.photos().join("thumbs")).unwrap().count(),
+            0
+        );
+        assert_eq!(photo_status(&paths, &ada.id, "card"), 404);
+    }
+
+    #[test]
+    fn the_full_size_is_the_photo_file() {
+        let (temp, paths) = setup();
+        for (file, content_type) in [("a.webp", "image/webp"), ("b.JPG", "image/jpeg")] {
+            let character = create(&paths, named("Ada")).unwrap();
+            let image = temp.path().join(file);
+            fs::write(&image, file).unwrap();
+            set_photo(&paths, &character.id, &image).unwrap();
+            for url in [
+                format!("photo://localhost/{}?size=full&v=3", character.id),
+                format!("http://photo.localhost/{}?v=3&size=full", character.id),
+            ] {
+                let response = photo(&paths, &url);
+                assert_eq!(response.status(), 200, "{url}");
+                assert_eq!(response.headers()[header::CONTENT_TYPE], content_type);
+                assert_eq!(response.into_body(), file.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_ids_missing_photos_and_bad_sizes_are_not_found() {
+        let (temp, paths) = setup();
+        let ada = create(&paths, named("Ada")).unwrap();
+        let bo = create(&paths, named("Bo")).unwrap();
+        let image = temp.path().join("bo.png");
+        png(&image, 10, 10);
+        set_photo(&paths, &bo.id, &image).unwrap();
+        for url in [
+            "photo://localhost/nobody?size=card".to_string(),
+            "photo://localhost/?size=full".to_string(),
+            format!("photo://localhost/{}?size=card", ada.id),
+            format!("photo://localhost/{}?size=full", ada.id),
+            format!("photo://localhost/{}", bo.id),
+            format!("photo://localhost/{}?size=big", bo.id),
+            format!("photo://localhost/{}/x?size=full", bo.id),
+        ] {
+            assert_eq!(photo(&paths, &url).status(), 404, "{url}");
+        }
+        assert!(!paths.photos().join("thumbs").exists());
+    }
+
+    #[test]
+    fn photos_that_cant_be_read_are_server_errors() {
+        let (temp, paths) = setup();
+        let ada = create(&paths, named("Ada")).unwrap();
+        let bo = create(&paths, named("Bo")).unwrap();
+        let text = temp.path().join("text.png");
+        let image = temp.path().join("bo.png");
+        fs::write(&text, "not an image").unwrap();
+        png(&image, 10, 10);
+        set_photo(&paths, &ada.id, &text).unwrap();
+        set_photo(&paths, &bo.id, &image).unwrap();
+
+        // A file that isn't an image can be sent, but not made smaller.
+        assert_eq!(photo_status(&paths, &ada.id, "card"), 500);
+        assert_eq!(full_photo(&paths, &ada.id), b"not an image");
+
+        // A thumbnail that can't be saved.
+        block(
+            &paths
+                .photos()
+                .join("thumbs")
+                .join(format!("{}.jpg.tmp", bo.id)),
+        );
+        assert_eq!(photo_status(&paths, &bo.id, "card"), 500);
+
+        // A photo file that is gone.
+        fs::remove_file(paths.photos().join(format!("{}.png", bo.id))).unwrap();
+        assert_eq!(photo_status(&paths, &bo.id, "full"), 500);
+        assert_eq!(photo_status(&paths, &bo.id, "card"), 500);
     }
 }

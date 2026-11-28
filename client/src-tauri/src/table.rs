@@ -1073,22 +1073,22 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn session_get(app: AppHandle) -> Result<Snapshot> {
     get(&world::app_paths(&app)?, now_ms())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn session_act(app: AppHandle, action: Action) -> Result<Snapshot> {
     act(&world::app_paths(&app)?, action, now_ms())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn round_note_read(app: AppHandle, note_id: String) -> Result<String> {
     read_note(&world::app_paths(&app)?, &note_id, now_ms())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn round_note_write(app: AppHandle, note_id: String, text: String) -> Result<()> {
     write_note(&world::app_paths(&app)?, &note_id, &text, now_ms())
 }
