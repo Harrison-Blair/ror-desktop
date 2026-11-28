@@ -61,7 +61,8 @@ type EditorMenuProps = {
   path: string | null;
   // Opens another note, given its path.
   onOpenNote?: (path: string) => void;
-  // Gets the open note's save while the Notes page is hidden.
+  // Gets the open note's save while the Notes page is hidden, and tells a
+  // link when the page hid.
   hiddenSave?: HiddenSave;
 };
 
@@ -103,6 +104,9 @@ export function EditorMenu({
       return;
     }
     const target = linkedPath(path, href);
+    // A link that resolves after Notes hid is dropped: the note that was
+    // left stays open.
+    const visit = hiddenSave?.visits.current;
     let found = false;
     try {
       found = target !== null && hasFile(await listNotes(), target);
@@ -110,6 +114,7 @@ export function EditorMenu({
       notify({ kind: "error", message: errorMessage(e) });
       return;
     }
+    if (hiddenSave && hiddenSave.visits.current !== visit) return;
     if (target === null || !found) {
       notify({ kind: "error", message: `Couldn't find “${href}”.` });
       return;
@@ -122,6 +127,7 @@ export function EditorMenu({
       });
       return;
     }
+    if (hiddenSave && hiddenSave.visits.current !== visit) return;
     onOpenNote?.(target);
   };
 

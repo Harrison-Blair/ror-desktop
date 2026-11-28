@@ -91,8 +91,11 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
 
   // Shows another screen of Session, leaving the shown one first. A note
   // that can't be saved stays open.
+  // A click is dropped if Session hid while the note saved.
   const go = async (next: SessionScreen) => {
+    const visit = hiddenSave.visits.current;
     if (!(await flush())) return;
+    if (hiddenSave.visits.current !== visit) return;
     if (!(await leave())) return;
     setScreen(next);
   };

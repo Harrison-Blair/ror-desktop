@@ -142,8 +142,11 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
     );
   };
 
+  // Dropped if Notes hid while the note saved: the note stays open.
   const openCharacter = async (id: string) => {
+    const visit = hiddenSave.visits.current;
     if (!(await flush())) return;
+    if (hiddenSave.visits.current !== visit) return;
     if (!(await leaveCharacterEdit())) return;
     setCharacterView({ screen: "sheet", id });
   };

@@ -782,6 +782,22 @@ describe("Round notes", () => {
     expect(await shownNote()).toBe("Strike");
   });
 
+  it("a rail click that waits for the note's save is dropped when Session hides", async () => {
+    const user = await openInterterm();
+    const release = holdNoteWrite();
+    await typeInNote("Strike");
+    await user.click(rail().getByRole("button", { name: "Rounds" }));
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await release();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
+    expect(await shownNote()).toBe("Strike");
+    expect(session.notes.get("note-interterm-4")).toBe("Strike");
+    expect(
+      rail().queryByRole("button", { name: "Rounds", pressed: true }),
+    ).toBeNull();
+  });
+
   it("a read on return can't replace text typed while it ran", async () => {
     const user = await openInterterm();
     await shownNote();

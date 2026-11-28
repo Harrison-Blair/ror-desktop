@@ -16,9 +16,10 @@ The chat panel agent uses app features only through the tool registry (`client/s
 
 # Hidden pages
 
-The pages in `client/src/AppShell.tsx` stay mounted in React `<Activity>`. A hidden page keeps its state. Its effects stop when it hides and run again when it shows, over the state kept from before the hide. Chat tools can change notes and round notes while the page is hidden.
+The pages in `client/src/AppShell.tsx` stay mounted in React `<Activity>`. A hidden page keeps its state. Its effects stop when it hides and run again when it shows. Chat tools can change notes, round notes and people while a page is hidden.
 
-- Do not let an effect act on state kept from before a hide. Do not prune, overwrite or reset with it. For example, prune only when a new list arrives, and drop a read that an edit overtook.
-- Drop an async result that an effect started before a hide, or that ends while the page is hidden. The effect starts a new read when the page shows.
-- Do not reach an imperative ref (`useImperativeHandle`) from outside the page while it can be hidden. Activity detaches it. Give the page another path, such as `client/src/lib/hiddenSave.ts` for a pending save.
-- For each new effect of this kind, add a test in `client/src/App.chatTools.test.tsx`: hide the page, run the chat tools, show the page, and check what the user sees.
+- When effects run again on show, do not use a kept snapshot of outside data, such as a file list, to prune paths or overwrite newer state. Reconcile only with a newly accepted read, and drop a read that an edit overtook.
+- Drop the result of a read that an effect started once that effect stops. Showing the page starts a new read.
+- When a handler awaits and the page hides before the await ends, drop the steps after it that open another note or screen, or that call an imperative ref (`useImperativeHandle`). Activity detaches the ref. Use `visits` in `client/src/lib/hiddenSave.ts` to see the hide. Keep the steps that record a finished write, such as a new path, saved data or a form that closes after its save.
+- Do not call an imperative ref from outside a page that can be hidden. Give the page another path, such as `hiddenSave` for a pending save.
+- For each new effect or handler of this kind, add a test in `client/src/App.chatTools.test.tsx` or the page's test file: hide the page while the tool or the await runs, show the page, and check what the user sees.

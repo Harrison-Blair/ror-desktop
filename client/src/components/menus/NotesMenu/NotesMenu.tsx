@@ -130,6 +130,8 @@ export type NotesMenuProps = {
   gameDate?: string;
   photoVersion?: number;
   onOpenMe?: () => void;
+  // Goes up at each hide and show of the Notes page (see HiddenSave).
+  visits?: { current: number };
 };
 
 export function NotesMenu({
@@ -148,6 +150,7 @@ export function NotesMenu({
   gameDate,
   photoVersion = 0,
   onOpenMe = () => {},
+  visits,
 }: NotesMenuProps) {
   const notify = useToast();
   const [entries, setEntries] = useState<TreeEntry[]>();
@@ -300,12 +303,19 @@ export function NotesMenu({
         onActivate={(entry) => {
           if (entry.kind === "file") onOpenNote(entry.path);
         }}
-        onCreate={(parent, kind, name) =>
-          reloadAfterNameEdit(createEntry(parent, kind, name)).then((path) => {
-            if (kind === "file") onOpenNote(path);
-            return path;
-          })
-        }
+        onCreate={(parent, kind, name) => {
+          // A note made after Notes hid is not opened: the note that was
+          // left stays open.
+          const visit = visits?.current;
+          return reloadAfterNameEdit(createEntry(parent, kind, name)).then(
+            (path) => {
+              if (kind === "file" && visits?.current === visit) {
+                onOpenNote(path);
+              }
+              return path;
+            },
+          );
+        }}
         onRename={(path, newName) =>
           reloadAfterNameEdit(
             saveFirst("it wasn't renamed")

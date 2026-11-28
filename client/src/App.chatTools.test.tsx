@@ -1,8 +1,9 @@
 import { EditorView } from "@codemirror/view";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
+import linkStyles from "@/components/MarkdownEditor/MarkdownEditor.module.css";
 import type { ChatEvent, Send } from "@/lib/chat/chatApi";
 import * as chatApi from "@/lib/chat/chatApi";
 import type { ToolCall } from "@/lib/chat/gate";
@@ -673,6 +674,279 @@ describe("a file list read before Notes hides", () => {
       expect(disk.get(to)).toBe("Ogres eat goats.");
     },
   );
+});
+
+// A click that awaits a save or a lookup, then moves to another note or
+// screen. If Notes hid meanwhile, the move is dropped: the note that was
+// left is still open on return.
+describe("a Notes click that ends while Notes is hidden", () => {
+  const text = (name: string) =>
+    EditorView.findFromDOM(
+      screen.getByRole("textbox", { name }),
+    )?.state.doc.toString();
+  const holdWrite = () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    notes.writeNote.mockImplementationOnce(async (path, body) => {
+      await held;
+      disk.set(path, body);
+    });
+    return () => act(async () => release());
+  };
+
+  it("a note link does not open, and a failed edit stays", async () => {
+    disk.set("Ogres.md", "[Other](Other.md)\n\nOriginal.");
+    disk.set("Other.md", "Other");
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    typeInNote("Ogres.md", " Typed.");
+    notes.writeNote.mockRejectedValue({ message: "Disk full." });
+    let release = () => {};
+    const list = await notes.listNotes();
+    notes.listNotes.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(list);
+        }),
+    );
+    const link = [
+      ...screen
+        .getByRole("textbox", { name: "Ogres.md" })
+        .querySelectorAll(`.${linkStyles.link}`),
+    ].find((el) => el.textContent === "Other");
+    if (!link) throw new Error("No link");
+    fireEvent.mouseDown(link, { button: 0, ctrlKey: true });
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await act(async () => release());
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Ogres.md" }),
+    ).toBeVisible();
+    expect(text("Ogres.md")).toBe("[Other](Other.md)\n\nOriginal. Typed.");
+    expect(screen.queryByRole("textbox", { name: "Other.md" })).toBeNull();
+  });
+
+  it("a note link waiting for the note's save does not open", async () => {
+    disk.set("Ogres.md", "[Other](Other.md)\n\nOriginal.");
+    disk.set("Other.md", "Other");
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    const release = holdWrite();
+    typeInNote("Ogres.md", " Typed.");
+    const link = [
+      ...screen
+        .getByRole("textbox", { name: "Ogres.md" })
+        .querySelectorAll(`.${linkStyles.link}`),
+    ].find((el) => el.textContent === "Other");
+    if (!link) throw new Error("No link");
+    fireEvent.mouseDown(link, { button: 0, ctrlKey: true });
+    await vi.waitFor(() => expect(notes.writeNote).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await release();
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Ogres.md" }),
+    ).toBeVisible();
+    expect(disk.get("Ogres.md")).toBe("[Other](Other.md)\n\nOriginal. Typed.");
+    expect(screen.queryByRole("textbox", { name: "Other.md" })).toBeNull();
+  });
+
+  it("a note made in the tree does not open", async () => {
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    let release = () => {};
+    notes.createEntry.mockImplementationOnce(
+      (_parent, _kind, name) =>
+        new Promise((resolve) => {
+          release = () => {
+            disk.set(name, "");
+            resolve(name);
+          };
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "New note" }));
+    await user.keyboard("Trolls{Enter}");
+    expect(notes.createEntry).toHaveBeenCalledWith("", "file", "Trolls.md");
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await act(async () => release());
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Ogres.md" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Trolls.md" })).toBeNull();
+    expect(
+      await screen.findByRole("treeitem", { name: "Trolls.md" }),
+    ).toBeVisible();
+  });
+
+  it("the character button does not open the sheet", async () => {
+    store.meId = store.characters[0].id;
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    const release = holdWrite();
+    typeInNote("Ogres.md", " And sheep.");
+    await user.click(await screen.findByTitle("Open your sheet"));
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await release();
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Ogres.md" }),
+    ).toBeVisible();
+    expect(text("Ogres.md")).toBe("Ogres eat goats. And sheep.");
+    expect(disk.get("Ogres.md")).toBe("Ogres eat goats. And sheep.");
+  });
+});
+
+// Each people write tool runs while World (with a sheet open) and Notes
+// (with the character button) are hidden. Showing them again shows the
+// change.
+describe("people tools while World and Notes are hidden", () => {
+  const printer = {
+    id: "job-1",
+    job: "Printer",
+    employer: "Asahi",
+    startDate: "1950",
+    endDate: null,
+    description: "",
+  };
+  const sheet = () => within(screen.getByRole("main"));
+  // Role queries leave out hidden pages.
+  const meButton = () =>
+    screen
+      .queryAllByRole("button")
+      .find((button) => button.title === "Open your sheet") ?? null;
+  const jobs = () =>
+    sheet()
+      .queryAllByRole("listitem")
+      .filter((item) => item.closest('[aria-label="Jobs, newest first"]'))
+      .map((item) => item.textContent);
+  // Opens a sheet in World, then shows Session.
+  const hidePages = async (open = "Otto Brandt") => {
+    store.characters = [
+      character("Otto Brandt", {
+        birthDate: "1904-01-21",
+        description: "Sets type.",
+        resume: [printer],
+      }),
+      character("Karl Weber"),
+    ];
+    store.meId = "otto-brandt";
+    const user = await startTurn();
+    expect(meButton()).toHaveTextContent("Otto BrandtPrinter, Asahi");
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(
+      await sheet().findByRole("button", { name: new RegExp(`^${open}`) }),
+    );
+    await sheet().findByRole("heading", { name: new RegExp(`^${open}`) });
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    expect(meButton()).toBeNull();
+    return user;
+  };
+  const show = (user: UserEvent, tab: "World" | "Notes") =>
+    user.click(screen.getByRole("button", { name: tab }));
+  const ok = async (tool: string, args: Record<string, unknown>) =>
+    expect((await runTool(tool, args))?.isError).toBe(false);
+
+  it("people_create adds the person to the World list", async () => {
+    const user = await hidePages();
+    await ok("people_create", { name: "Ada Lee" });
+    await show(user, "World");
+    await user.click(
+      sheet().getByRole("button", { name: "People of interest" }),
+    );
+    expect(
+      await sheet().findByRole("button", { name: /^Ada Lee/ }),
+    ).toBeVisible();
+    expect(sheet().getByRole("button", { name: /^Otto Brandt/ })).toBeVisible();
+  });
+
+  it("people_edit shows on the open sheet and the character button", async () => {
+    const user = await hidePages();
+    await ok("people_edit", {
+      id: "otto-brandt",
+      name: "Otto Brandt Jr.",
+      description: "Sets type at night.",
+    });
+    await show(user, "World");
+    expect(
+      await sheet().findByRole("heading", { name: /^Otto Brandt Jr\./ }),
+    ).toBeVisible();
+    expect(sheet().getByText("Sets type at night.")).toBeVisible();
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent("Otto Brandt Jr.Printer, Asahi"),
+    );
+  });
+
+  it("people_delete closes the open sheet and takes the person off the list", async () => {
+    const user = await hidePages("Karl Weber");
+    await ok("people_delete", { id: "karl-weber" });
+    await show(user, "World");
+    expect(
+      await sheet().findByRole("heading", { name: "People of interest" }),
+    ).toBeVisible();
+    expect(sheet().queryByRole("heading", { name: /^Karl Weber/ })).toBeNull();
+    expect(sheet().queryByRole("button", { name: /^Karl Weber/ })).toBeNull();
+    expect(sheet().getByRole("button", { name: /^Otto Brandt/ })).toBeVisible();
+  });
+
+  it("people_add_job shows on the open sheet and the character button", async () => {
+    const user = await hidePages();
+    await ok("people_add_job", {
+      id: "otto-brandt",
+      job: "Editor",
+      employer: "Mainichi",
+      start_date: "1955",
+    });
+    await show(user, "World");
+    await vi.waitFor(() =>
+      expect(jobs().map((job) => job?.match(/^(Editor|Printer)/)?.[0])).toEqual(
+        ["Editor", "Printer"],
+      ),
+    );
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent("Otto BrandtEditor · Printer"),
+    );
+  });
+
+  it("people_edit_job shows on the open sheet and the character button", async () => {
+    const user = await hidePages();
+    await ok("people_edit_job", {
+      id: "otto-brandt",
+      job_id: "job-1",
+      job: "Typesetter",
+    });
+    await show(user, "World");
+    await vi.waitFor(() =>
+      expect(jobs()).toEqual([expect.stringMatching(/^Typesetter/)]),
+    );
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent("Otto BrandtTypesetter, Asahi"),
+    );
+  });
+
+  it("people_remove_job takes the job off the open sheet and the character button", async () => {
+    const user = await hidePages();
+    await ok("people_remove_job", { id: "otto-brandt", job_id: "job-1" });
+    await show(user, "World");
+    await vi.waitFor(() => expect(sheet().queryByText(/^Printer/)).toBeNull());
+    await show(user, "Notes");
+    await vi.waitFor(() =>
+      expect(meButton()).toHaveTextContent(/Otto Brandt$/),
+    );
+  });
 });
 
 describe("chat tools while Session is hidden", () => {

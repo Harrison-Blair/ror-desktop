@@ -43,6 +43,7 @@ export function NotesPageRail({
       openNote={notes.openNote}
       setOpenNote={notes.setOpenNote}
       onOpenNote={notes.openFile}
+      visits={notes.hiddenSave.visits}
       beforeChooseFolder={notes.leaveCharacterEdit}
       // A pending edit is saved to the open note's old path first.
       saveOpenNote={notes.flush}
