@@ -15,7 +15,8 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
     "format:frontend": "biome format --write .",
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "perf": "node perf/run.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",

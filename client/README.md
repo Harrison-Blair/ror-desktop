@@ -145,3 +145,35 @@ npm run test:rust       # Rust tests
 Native packages are written to `src-tauri/target/release/bundle/`. Building
 an MSI on Windows may require the optional VBSCRIPT Windows feature; see the
 [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows).
+
+## Performance check
+
+`npm run perf` measures tab switches in the real app, with no person
+present. It runs on Linux only and needs:
+- `tauri-driver` 2.1.0 on `PATH`:
+  `cargo install tauri-driver --version 2.1.0 --locked`
+- `/usr/bin/WebKitWebDriver` (`sudo apt install webkit2gtk-driver`)
+- `xvfb-run` (`sudo apt install xvfb`)
+
+It builds the debug app (`npm run tauri build -- --debug --no-bundle`,
+honouring `CARGO_TARGET_DIR`), copies your data, config and visible notes to a
+scratch folder (never `keys.json`), and starts the app on that copy under
+Xvfb. It then clicks Notes → World → Notes → World → Session → World → Notes,
+one warm-up cycle and then 5 measured cycles. For each switch it records the
+time from the click to the first paint of the new tab, the largest gap
+between frames in the 2 s after the click (up to the first frame after it),
+the IPC calls within the 2 s and after it, and on World the card photos. An
+IPC time is the sum of the call durations, not wall time. Before and after
+the run it checks that your real files did not change, and it fails if they
+did.
+
+```sh
+npm run perf                               # build, then measure
+npm run perf -- --binary path/to/ror-desktop --cycles 3
+npm run perf -- --help                     # all options
+```
+
+The scratch copy and the result JSON go below `--work-dir`, by default
+`$HIVE_TMP/perf`. The copy is removed at the end unless `--keep-data` is
+given. The run prints a table of the medians and maxima and the path of the
+JSON file, which has every sample.
