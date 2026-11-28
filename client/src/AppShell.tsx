@@ -29,7 +29,12 @@ import { SidePanel } from "@/components/panels/SidePanel/SidePanel";
 import { Rail, type RailItem } from "@/components/Rail/Rail";
 import { TimerPill } from "@/components/TimerPill/TimerPill";
 import type { DiceResult } from "@/lib/dice";
-import { type Ticket, takeTicket, ticketAfterShow } from "@/lib/hiddenSave";
+import {
+  type HiddenSave,
+  markShown,
+  type Ticket,
+  takeTicket,
+} from "@/lib/hiddenSave";
 import {
   NotesPageActions,
   NotesPageMain,
@@ -179,7 +184,7 @@ export function AppShell() {
       onClick: async () => {
         const click = ++railClicks.current;
         if (settings !== null) {
-          setSettings(null);
+          showView(activeId, null);
           // The tab shows again, so its data reloads as on a tab switch:
           // a damaged file may have been fixed meanwhile.
           if (activeId !== "notes") reloadPeople();
@@ -188,7 +193,7 @@ export function AppShell() {
         }
         if (!(await leavePersonForms())) return;
         if (click !== railClicks.current) return;
-        setSettings("providers");
+        showView(activeId, "providers");
         setRailPanelOpen(true);
         // Settings hides the editors, so the open notes' edits are saved
         // after the switch. A failed save shows a toast and keeps the text.
@@ -204,6 +209,22 @@ export function AppShell() {
     const roll = { id: nextRollId.current++, time: new Date(), result };
     setLatestRoll(roll);
     setRolls((previous) => [roll, ...previous].slice(0, DICE_HISTORY_LENGTH));
+  };
+
+  const gates: Record<string, HiddenSave> = {
+    notes: notes.gate,
+    world: world.gate,
+    session: session.gate,
+  };
+  // Every change of the shown tab or Settings goes through here. It counts
+  // the change in the visits of each page that hides or shows, at once, so
+  // a ticket taken after it belongs to the new view.
+  const showView = (id: string, page: SettingsPage | null) => {
+    for (const [gateId, gate] of Object.entries(gates)) {
+      markShown(gate, page === null && gateId === id);
+    }
+    setActiveId(id);
+    setSettings(page);
   };
 
   // Before a person form, World Settings or Session Overview leaves the main
@@ -227,15 +248,9 @@ export function AppShell() {
     if (click !== railClicks.current) return null;
     if (personId !== undefined)
       world.openPerson(personId, takeTicket(world.gate));
-    const gate = {
-      notes: notes.gate,
-      world: world.gate,
-      session: session.gate,
-    }[id];
-    // Taken before the switch renders, so it counts the show.
-    const ticket = gate ? ticketAfterShow(gate) : null;
-    setSettings(null);
-    setActiveId(id);
+    showView(id, null);
+    const gate = gates[id];
+    const ticket = gate ? takeTicket(gate) : null;
     setRailPanelOpen(true);
     if (id !== "notes") {
       // World and Session hide the editor.
@@ -293,7 +308,10 @@ export function AppShell() {
         }
       >
         {settings !== null && (
-          <SettingsPageRail page={settings} onSelect={setSettings} />
+          <SettingsPageRail
+            page={settings}
+            onSelect={(page) => showView(activeId, page)}
+          />
         )}
         <Activity mode={mode("notes")}>
           <NotesPageRail notes={notes.view} people={people} />

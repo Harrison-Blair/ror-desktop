@@ -805,6 +805,44 @@ describe("Round notes", () => {
     ).toBeNull();
   });
 
+  it("a rail click that waits for the note's save is dropped when Settings opens", async () => {
+    const user = await openInterterm();
+    const release = holdNoteWrite();
+    await typeInNote("Strike");
+    await user.click(rail().getByRole("button", { name: "Rounds" }));
+    const settings = within(
+      screen.getByRole("navigation", { name: "Main" }),
+    ).getByRole("button", { name: "Settings" });
+    await user.click(settings);
+    await release();
+    await user.click(settings);
+
+    expect(await shownNote()).toBe("Strike");
+    expect(
+      rail().queryByRole("button", { name: "Rounds", pressed: true }),
+    ).toBeNull();
+  });
+
+  it("after Settings closes, a rail click that waits for the note's save is dropped when Session hides", async () => {
+    const user = await openInterterm();
+    const settings = within(
+      screen.getByRole("navigation", { name: "Main" }),
+    ).getByRole("button", { name: "Settings" });
+    await user.click(settings);
+    await user.click(settings);
+    const release = holdNoteWrite();
+    await typeInNote("Strike");
+    await user.click(rail().getByRole("button", { name: "Rounds" }));
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await release();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+
+    expect(await shownNote()).toBe("Strike");
+    expect(
+      rail().queryByRole("button", { name: "Rounds", pressed: true }),
+    ).toBeNull();
+  });
+
   it("a read on return can't replace text typed while it ran", async () => {
     const user = await openInterterm();
     await shownNote();
@@ -931,6 +969,50 @@ describe("Round notes", () => {
     ).toBeInTheDocument();
     await release();
     await user.click(screen.getByRole("button", { name: "Session" }));
+
+    expect(await shownNote()).toBe("Strike");
+    expect(main().queryByRole("region", { name: "Now" })).toBeNull();
+  });
+
+  it("the timer pill shows Overview from another tab when the note has no edit", async () => {
+    withRounds(
+      roundFour({
+        clock: clock({ state: "running", runningSince: Date.now() - MIN }),
+      }),
+    );
+    const user = await openSession();
+    await user.click(
+      roundBox().getByRole("button", { name: "Open GM · Interterm note" }),
+    );
+    await shownNote();
+    await user.click(screen.getByRole("button", { name: "World" }));
+
+    await user.click(pillButton());
+
+    expect(await main().findByRole("region", { name: "Now" })).toBeVisible();
+  });
+
+  it("a timer pill click overtaken before Session shows stays dropped when Session shows again", async () => {
+    const { user, release } = await typeThenWorld();
+    const ticks = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    await act(async () => {
+      fireEvent.click(pillButton());
+      await ticks();
+      expect(
+        screen.getByRole("button", { name: "World", pressed: true }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+      await ticks();
+    });
+    expect(
+      screen.getByRole("button", { name: "Notes", pressed: true }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Session" }));
+    expect(await shownNote()).toBe("Strike");
+
+    await release();
 
     expect(await shownNote()).toBe("Strike");
     expect(main().queryByRole("region", { name: "Now" })).toBeNull();
