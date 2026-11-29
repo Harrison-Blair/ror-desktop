@@ -471,7 +471,7 @@ fn snippet(line: &str, query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::mpsc::{Receiver, Sender};
     use tempfile::TempDir;
 
     // A save that a test pauses: `reached` gets a message just before the
@@ -1304,6 +1304,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_delete_during_a_save_keeps_the_note_deleted() {
+        use std::sync::mpsc::channel;
         let dir = root();
         let notes = dir.path().join("notes");
         fs::create_dir(&notes).unwrap();
