@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 notify-debouncer-mini = "0.7.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -27,3 +28,23 @@ uuid = { version = "1.28.0", features = ["v4"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt", "test-util"] }
+
+# Photo thumbnails take about 30 times longer to make without optimisation.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.weezl]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3

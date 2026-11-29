@@ -128,12 +128,12 @@ async fn notes_choose_folder(
     Ok(Some(path_string(&dir)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_list(root: State<NotesRoot>) -> Result<Vec<Entry>, NotesError> {
     notes::list(&root.get())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_create(
     root: State<NotesRoot>,
     parent: String,
@@ -143,7 +143,7 @@ fn notes_create(
     notes::create(&root.get(), &parent, kind, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_rename(
     root: State<NotesRoot>,
     path: String,
@@ -152,7 +152,7 @@ fn notes_rename(
     notes::rename(&root.get(), &path, &new_name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_move(
     root: State<NotesRoot>,
     path: String,
@@ -161,17 +161,17 @@ fn notes_move(
     notes::move_item(&root.get(), &path, &new_parent)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_search(root: State<NotesRoot>, query: String) -> Result<notes::SearchResult, NotesError> {
     notes::search(&root.get(), &query)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_read(root: State<NotesRoot>, path: String) -> Result<String, NotesError> {
     notes::read(&root.get(), &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_write(root: State<NotesRoot>, path: String, text: String) -> Result<(), NotesError> {
     notes::write(&root.get(), &path, &text)
 }
@@ -195,7 +195,7 @@ fn open_web_link(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| format!("Couldn't open the link: {e}."))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn notes_delete(root: State<NotesRoot>, path: String) -> Result<(), NotesError> {
     notes::delete(&root.get(), &path)
 }
@@ -204,6 +204,24 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Card and sheet photos. The work runs off the main thread.
+        .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = match world::app_paths(&app) {
+                    Ok(paths) => world::photo_response(&paths, &request),
+                    Err(e) => {
+                        eprintln!("Couldn't load a photo: {e}");
+                        tauri::http::Response::builder()
+                            .status(500)
+                            .header("Cache-Control", "no-store")
+                            .body(Vec::new())
+                            .unwrap()
+                    }
+                };
+                responder.respond(response);
+            });
+        })
         .setup(|app| {
             let start = config::notes_start(
                 &config_file(app.handle())?,
@@ -284,7 +302,6 @@ pub fn run() {
             world::people_clear_me,
             world::people_choose_photo,
             world::people_set_photo,
-            world::people_read_photo,
             world::people_read_picked_photo,
             world::world_get,
             world::world_update,
