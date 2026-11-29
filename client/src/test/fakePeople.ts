@@ -182,11 +182,11 @@ export const api = {
     store.photos.set(id, new TextEncoder().encode(source).buffer);
     return copy(next);
   }),
-  readPhoto: vi.fn(async (id: string) => {
-    const bytes = store.photos.get(id);
-    if (!bytes) throw "This character has no photo.";
-    return bytes;
-  }),
+  // Like convertFileSrc on Linux, with the query of the photo protocol.
+  photoUrl: vi.fn(
+    (id: string, size: "card" | "full", version: number) =>
+      `photo://localhost/${encodeURIComponent(id)}?size=${size}&v=${version}`,
+  ),
   readPickedPhoto: vi.fn(async (source: string) => {
     if (source !== store.picked) {
       throw "Only the image picked last can be shown before Save.";

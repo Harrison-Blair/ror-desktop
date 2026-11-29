@@ -9,6 +9,12 @@ import {
 import { MarkdownEditor } from "@/components/MarkdownEditor/MarkdownEditor";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
+import {
+  type HiddenSave,
+  isFresh,
+  type Ticket,
+  takeTicket,
+} from "@/lib/hiddenSave";
 import { openWebLink } from "@/lib/linksApi";
 import {
   type Entry,
@@ -58,11 +64,19 @@ type EditorMenuProps = {
   ref?: Ref<EditorMenuHandle>;
   // The selected note, relative to the notes folder.
   path: string | null;
-  // Opens another note, given its path.
-  onOpenNote?: (path: string) => void;
+  // Opens another note, given its path and the ticket the link click took.
+  onOpenNote?: (path: string, ticket: Ticket) => void;
+  // Notes' gate: gets the open note's save while the page is hidden, and
+  // gives the link click its ticket.
+  hiddenSave: HiddenSave;
 };
 
-export function EditorMenu({ ref, path, onOpenNote }: EditorMenuProps) {
+export function EditorMenu({
+  ref,
+  path,
+  onOpenNote,
+  hiddenSave,
+}: EditorMenuProps) {
   const notify = useToast();
   // Kept here so the choice survives switching notes.
   const [raw, setRaw] = useState(false);
@@ -95,6 +109,9 @@ export function EditorMenu({ ref, path, onOpenNote }: EditorMenuProps) {
       return;
     }
     const target = linkedPath(path, href);
+    // A link that resolves after Notes hid is dropped: the note that was
+    // left stays open.
+    const ticket = takeTicket(hiddenSave);
     let found = false;
     try {
       found = target !== null && hasFile(await listNotes(), target);
@@ -106,6 +123,10 @@ export function EditorMenu({ ref, path, onOpenNote }: EditorMenuProps) {
       notify({ kind: "error", message: `Couldn't find “${href}”.` });
       return;
     }
+    // The ref is detached while Notes is hidden, and a link from before a
+    // hide neither saves nor opens. Autosave and the hidden save keep the
+    // typed text.
+    if (!isFresh(hiddenSave, ticket)) return;
     // Opening another note closes this one, so its edit is saved first.
     if (!(await (note.current?.flush() ?? true))) {
       notify({
@@ -114,7 +135,7 @@ export function EditorMenu({ ref, path, onOpenNote }: EditorMenuProps) {
       });
       return;
     }
-    onOpenNote?.(target);
+    onOpenNote?.(target, ticket);
   };
 
   return (
@@ -138,6 +159,7 @@ export function EditorMenu({ ref, path, onOpenNote }: EditorMenuProps) {
         name={name}
         raw={raw}
         onOpenLink={openLink}
+        hiddenSave={hiddenSave}
       />
     </div>
   );
@@ -149,9 +171,17 @@ type NoteEditorProps = {
   name: string;
   raw: boolean;
   onOpenLink: (href: string) => void;
+  hiddenSave?: HiddenSave;
 };
 
-function NoteEditor({ ref, path, name, raw, onOpenLink }: NoteEditorProps) {
+function NoteEditor({
+  ref,
+  path,
+  name,
+  raw,
+  onOpenLink,
+  hiddenSave,
+}: NoteEditorProps) {
   const notify = useToast();
   const [text, setText] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -242,28 +272,41 @@ function NoteEditor({ ref, path, name, raw, onOpenLink }: NoteEditorProps) {
 
   useEffect(() => {
     alive.current = true;
-    const read = ++reads.current;
-    readNote(path).then(
-      (disk) => {
-        if (!alive.current || read !== reads.current) return;
-        latest.current = disk;
-        setText(disk);
-        readMissed();
-      },
-      (e) => {
-        if (!alive.current || read !== reads.current) return;
-        setFailed(true);
-        notify({ kind: "error", message: errorMessage(e) });
-      },
-    );
+    // Shown: the imperative handle saves again.
+    if (hiddenSave) hiddenSave.save.current = null;
+    if (latest.current !== undefined) {
+      // Shown again after a hidden tab: the text is kept, and the save that
+      // hiding started can still run, so only an outside change is read.
+      reload();
+    } else {
+      const read = ++reads.current;
+      readNote(path).then(
+        (disk) => {
+          if (!alive.current || read !== reads.current) return;
+          latest.current = disk;
+          setText(disk);
+          // A read that failed before a hide can work on return.
+          setFailed(false);
+          readMissed();
+        },
+        (e) => {
+          if (!alive.current || read !== reads.current) return;
+          setFailed(true);
+          notify({ kind: "error", message: errorMessage(e) });
+        },
+      );
+    }
     const unlisten = onNotesChanged(reload);
 
     return () => {
       alive.current = false;
       unlisten.then((stop) => stop());
       save();
+      if (hiddenSave && !hiddenSave.shown.current) {
+        hiddenSave.save.current = save;
+      }
     };
-  }, [path, notify, reload, readMissed, save]);
+  }, [path, notify, reload, readMissed, save, hiddenSave]);
   const change = (value: string) => {
     latest.current = value;
     edits.current++;

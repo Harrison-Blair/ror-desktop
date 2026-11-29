@@ -29,6 +29,7 @@ export function CharacterButton({
       <PersonPhoto
         person={me}
         photoVersion={photoVersion}
+        size="card"
         className={styles.meAvatar}
       />
       <span className={styles.meBody}>

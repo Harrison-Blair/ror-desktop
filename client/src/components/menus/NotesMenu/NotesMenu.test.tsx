@@ -15,6 +15,7 @@ import {
   type NotesMenuHandle,
 } from "@/components/menus/NotesMenu/NotesMenu";
 import { ToastProvider } from "@/components/Toast/Toast";
+import { useHiddenSave } from "@/lib/hiddenSave";
 import type { Entry } from "@/lib/notesApi";
 import * as notesApi from "@/lib/notesApi";
 
@@ -60,6 +61,7 @@ function Harness() {
   const [selected, setSelected] = useState<string | null>(null);
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [folder, setFolder] = useState("/home/x/Notes");
+  const gate = useHiddenSave(true);
   return (
     <ToastProvider>
       <NotesMenuActions
@@ -76,6 +78,8 @@ function Harness() {
         setSelected={setSelected}
         openNote={openNote}
         setOpenNote={setOpenNote}
+        onOpenNote={(path) => setOpenNote(path)}
+        gate={gate}
       />
     </ToastProvider>
   );

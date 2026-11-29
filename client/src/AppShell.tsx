@@ -6,7 +6,7 @@ import {
   Settings,
   Users,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import styles from "@/App.module.css";
 import { ConfirmDialog } from "@/components/ConfirmDialog/ConfirmDialog";
 import {
@@ -29,6 +29,12 @@ import { SidePanel } from "@/components/panels/SidePanel/SidePanel";
 import { Rail, type RailItem } from "@/components/Rail/Rail";
 import { TimerPill } from "@/components/TimerPill/TimerPill";
 import type { DiceResult } from "@/lib/dice";
+import {
+  type HiddenSave,
+  markShown,
+  type Ticket,
+  takeTicket,
+} from "@/lib/hiddenSave";
 import {
   NotesPageActions,
   NotesPageMain,
@@ -68,7 +74,7 @@ export function AppShell() {
   // Settings takes over the rail panel and the main panel while it is open.
   const [settings, setSettings] = useState<SettingsPage | null>(null);
   // Counts the rail clicks that change the main panel: a click that waits
-  // for a save gives way to a newer one.
+  // for a "Discard changes?" answer gives way to a newer one.
   const railClicks = useRef(0);
   const [railPanelOpen, setRailPanelOpen] = useState(true);
   const [sidePanel, setSidePanel] = useState<SidePanelId | null>(null);
@@ -119,13 +125,14 @@ export function AppShell() {
       notesFolder: () => notes.folder ?? null,
       openNote: () => notes.openNote,
       flushOpenNote: notes.flush,
-      showNote: notes.showNote,
+      // A chat tool moves a hidden page on purpose, so it takes a new ticket.
+      showNote: (path) => notes.showNote(path, takeTicket(notes.gate)),
       pathChanged: notes.pathChanged,
       addRoll: (result) => addRoll(result),
       // From the Notes tab or another person's form too, so the form asks
       // first.
       showPerson: async (id) =>
-        (await leavePersonForms()) && showTab("world", id),
+        (await leavePersonForms()) && (await showTab("world", id)) !== null,
       peopleChanged: () => reloadPeople(),
     },
   });
@@ -177,16 +184,21 @@ export function AppShell() {
       onClick: async () => {
         const click = ++railClicks.current;
         if (settings !== null) {
-          setSettings(null);
+          showView(activeId, null);
+          // The tab shows again, so its data reloads as on a tab switch:
+          // a damaged file may have been fixed meanwhile.
+          if (activeId !== "notes") reloadPeople();
+          if (activeId === "session") table.reload();
           return;
         }
-        // Settings replaces the editor, so the open note's edit is saved
-        // first. A failed save keeps the editor and its text.
-        if (!(await notes.flush())) return;
         if (!(await leavePersonForms())) return;
         if (click !== railClicks.current) return;
-        setSettings("providers");
+        showView(activeId, "providers");
         setRailPanelOpen(true);
+        // Settings hides the editors, so the open notes' edits are saved
+        // after the switch. A failed save shows a toast and keeps the text.
+        notes.flush();
+        session.flush();
       },
     },
   ];
@@ -199,6 +211,22 @@ export function AppShell() {
     setRolls((previous) => [roll, ...previous].slice(0, DICE_HISTORY_LENGTH));
   };
 
+  const gates: Record<string, HiddenSave> = {
+    notes: notes.gate,
+    world: world.gate,
+    session: session.gate,
+  };
+  // Every change of the shown tab or Settings goes through here. It counts
+  // the change in the visits of each page that hides or shows, at once, so
+  // a ticket taken after it belongs to the new view.
+  const showView = (id: string, page: SettingsPage | null) => {
+    for (const [gateId, gate] of Object.entries(gates)) {
+      markShown(gate, page === null && gateId === id);
+    }
+    setActiveId(id);
+    setSettings(page);
+  };
+
   // Before a person form, World Settings or Session Overview leaves the main
   // panel. Resolves false to stay on the form.
   const leavePersonForms = async () =>
@@ -206,24 +234,39 @@ export function AppShell() {
     (await session.leave()) &&
     (await notes.leaveCharacterEdit());
 
-  // Shows a tab, and on World the sheet of `personId` when given. World and
-  // Session replace the editor, so the open note's edit is saved first; a
-  // failed save keeps the editor and its text. Resolves false when the tab
+  // Shows a tab, and on World the sheet of `personId` when given. The tab
+  // shows at once; the open notes' edits are saved and the data reloads
+  // after the switch. A failed save shows a toast and keeps the editor's text.
+  // Resolves to a ticket for a move in the shown tab, or null when the tab
   // wasn't shown.
-  const showTab = async (id: string, personId?: string) => {
+  const showTab = async (
+    id: string,
+    personId?: string,
+  ): Promise<Ticket | null> => {
     const click = ++railClicks.current;
-    if (id !== "notes" && !(await notes.flush())) return false;
-    if (!(await leavePersonForms())) return false;
-    if (click !== railClicks.current) return false;
-    // The files may have been fixed or changed since the last load.
-    if (id !== "notes") reloadPeople();
-    if (id === "session") table.reload();
-    if (personId !== undefined) world.openPerson(personId);
-    setSettings(null);
-    setActiveId(id);
+    if (!(await leavePersonForms())) return null;
+    if (click !== railClicks.current) return null;
+    if (personId !== undefined)
+      world.openPerson(personId, takeTicket(world.gate));
+    showView(id, null);
+    const gate = gates[id];
+    const ticket = gate ? takeTicket(gate) : null;
     setRailPanelOpen(true);
-    return true;
+    if (id !== "notes") {
+      // World and Session hide the editor.
+      notes.flush();
+      // The files may have been fixed or changed since the last load.
+      reloadPeople();
+    }
+    // Notes and World hide the round note.
+    if (id !== "session") session.flush();
+    if (id === "session") table.reload();
+    return ticket;
   };
+
+  // A page keeps its views, with their DOM and state, while it is hidden.
+  const mode = (id: string) =>
+    settings === null && activeId === id ? "visible" : "hidden";
 
   const selectRailItem = (id: string) => {
     if (settings === null && id === activeId) {
@@ -265,46 +308,55 @@ export function AppShell() {
         }
       >
         {settings !== null && (
-          <SettingsPageRail page={settings} onSelect={setSettings} />
+          <SettingsPageRail
+            page={settings}
+            onSelect={(page) => showView(activeId, page)}
+          />
         )}
-        {settings === null && activeId === "notes" && (
+        <Activity mode={mode("notes")}>
           <NotesPageRail notes={notes.view} people={people} />
-        )}
-        {settings === null && activeId === "world" && (
+        </Activity>
+        <Activity mode={mode("world")}>
           <WorldPageRail world={world.view} />
-        )}
-        {settings === null && activeId === "session" && (
+        </Activity>
+        <Activity mode={mode("session")}>
           <SessionPageRail session={session.view} />
-        )}
+        </Activity>
       </RailPanel>
       <MainPanel
         overlay={
           <TimerPill
             table={table}
             onOpen={async () => {
-              if (await showTab("session")) session.showOverview();
+              // A round note that can't be saved stays open. Overview is
+              // dropped if Session hid while the note saved.
+              const ticket = await showTab("session");
+              if (ticket !== null && (await session.flush())) {
+                session.showOverview(ticket);
+              }
             }}
           />
         }
       >
-        {settings !== null ? (
-          <SettingsPageMain page={settings} />
-        ) : activeId === "world" ? (
+        {settings !== null && <SettingsPageMain page={settings} />}
+        <Activity mode={mode("world")}>
           <WorldPageMain world={world.view} people={people} />
-        ) : activeId === "session" ? (
+        </Activity>
+        <Activity mode={mode("session")}>
           <SessionPageMain
             session={session.view}
             table={table}
             people={people}
           />
-        ) : (
+        </Activity>
+        <Activity mode={mode("notes")}>
           <NotesPageMain
             notes={notes.view}
             people={people}
             prefs={world.view.prefs}
             setPrefs={world.view.setPrefs}
           />
-        )}
+        </Activity>
       </MainPanel>
       <SidePanel
         open={panelOpen}

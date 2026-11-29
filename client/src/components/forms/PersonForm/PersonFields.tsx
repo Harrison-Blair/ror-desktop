@@ -312,6 +312,7 @@ export function TopFields({
               photo: person?.photo ?? null,
             }}
             photoVersion={photoVersion}
+            size="full"
             picked={draft.photo}
             pick={pick}
             className={styles.portrait}

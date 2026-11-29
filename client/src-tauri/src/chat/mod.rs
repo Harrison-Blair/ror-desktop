@@ -245,7 +245,7 @@ pub struct ChatSettings {
     permission_mode: PermissionMode,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_settings(app: AppHandle) -> Result<ChatSettings, String> {
     let config = config::load(&config_file(&app)?);
     Ok(ChatSettings {
@@ -256,7 +256,7 @@ pub fn chat_settings(app: AppHandle) -> Result<ChatSettings, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_set_model(
     app: AppHandle,
     backend: BackendId,
@@ -271,7 +271,7 @@ pub fn chat_set_model(
     .map_err(|e| format!("Couldn't save the model: {e}."))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_set_permission_mode(app: AppHandle, mode: PermissionMode) -> Result<(), String> {
     config::update(&config_file(&app)?, |c| c.permission_mode = mode)
         .map_err(|e| format!("Couldn't save the permission mode: {e}."))
@@ -341,13 +341,13 @@ pub async fn opencode_model_info(
     Ok(state.models_dev.model(&state.client, &model).await)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_latest(app: AppHandle) -> Result<Option<Chat>, String> {
     store::latest(&chats_dir(&app)?).map_err(|e| format!("Couldn't read the saved chats: {e}."))
 }
 
 /// The archived chats, or the others, newest first, that match `query`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_list(
     app: AppHandle,
     archived: bool,
@@ -357,25 +357,25 @@ pub fn chat_list(
         .map_err(|e| format!("Couldn't read the saved chats: {e}."))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_open(app: AppHandle, id: String) -> Result<Chat, String> {
     store::load(&chats_dir(&app)?, &id).map_err(|e| format!("Couldn't open the chat: {e}."))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_rename(app: AppHandle, id: String, title: String) -> Result<(), String> {
     store::rename(&chats_dir(&app)?, &id, &title)
         .map_err(|e| format!("Couldn't rename the chat: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_set_archived(app: AppHandle, id: String, archived: bool) -> Result<(), String> {
     store::set_archived(&chats_dir(&app)?, &id, archived)
         .map_err(|e| format!("Couldn't save the chat: {e}."))
 }
 
 /// Removes the chat's file. The webview asks the user first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_delete(app: AppHandle, id: String) -> Result<(), String> {
     store::delete(&chats_dir(&app)?, &id).map_err(|e| format!("Couldn't delete the chat: {e}."))
 }

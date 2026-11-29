@@ -88,8 +88,6 @@ const ada = () => character("Ada");
 beforeEach(() => {
   vi.clearAllMocks();
   resetPeople();
-  URL.createObjectURL = vi.fn(() => "blob:photo");
-  URL.revokeObjectURL = vi.fn();
 });
 
 const main = () => within(screen.getByRole("main"));

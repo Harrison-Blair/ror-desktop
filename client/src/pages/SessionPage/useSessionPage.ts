@@ -1,6 +1,13 @@
 import { useRef, useState } from "react";
 import type { RoundNoteHandle } from "@/components/menus/SessionMenu/RoundNote";
 import type { SessionSection } from "@/components/menus/SessionMenu/SessionMenu";
+import {
+  type HiddenSave,
+  isFresh,
+  type Ticket,
+  takeTicket,
+  useHiddenSave,
+} from "@/lib/hiddenSave";
 
 export type SessionPageOptions = {
   // True while the Session tab is shown and Settings is closed.
@@ -43,11 +50,15 @@ export const sectionOf = (screen: SessionScreen): SessionSection => {
 export type SessionView = ReturnType<typeof useSessionView>;
 
 export type SessionPage = {
-  // Leaves the shown screen: saves an open note and asks before discarding
-  // a game date edit. Resolves false to stay.
+  // Leaves the shown screen: asks before discarding a game date edit.
+  // Resolves false to stay.
   leave: () => Promise<boolean>;
+  // Saves the open note's pending edit. Resolves false when the save failed.
+  flush: () => Promise<boolean>;
   // Shows Overview the next time Session is shown.
-  showOverview: () => void;
+  showOverview: (ticket: Ticket) => void;
+  // Session's gate, for tickets.
+  gate: HiddenSave;
   view: SessionView;
 };
 
@@ -57,7 +68,9 @@ export function useSessionPage(options: SessionPageOptions): SessionPage {
   const view = useSessionView(options);
   return {
     leave: view.leave,
-    showOverview: () => view.setScreen({ kind: "overview" }),
+    flush: view.flush,
+    showOverview: view.showOverview,
+    gate: view.hiddenSave,
     view,
   };
 }
@@ -69,10 +82,15 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
   const formDirty = useRef(false);
   // The open note, so its pending edit is saved before it closes.
   const note = useRef<RoundNoteHandle>(null);
+  const hiddenSave = useHiddenSave(active);
+
+  const flush = () =>
+    note.current?.flush() ??
+    hiddenSave.save.current?.() ??
+    Promise.resolve(true);
 
   const leave = async () => {
     if (!active) return true;
-    if (note.current && !(await note.current.flush())) return false;
     if (!formDirty.current) return true;
     if (!(await confirmDiscard())) return false;
     formDirty.current = false;
@@ -80,21 +98,27 @@ function useSessionView({ active, confirmDiscard }: SessionPageOptions) {
     return true;
   };
 
-  // Shows another screen of Session, leaving the shown one first.
-  const go = async (next: SessionScreen) => {
-    if (!(await leave())) return;
-    setScreen(next);
+  // Shows another screen of Session, leaving the shown one first. A note
+  // that can't be saved stays open.
+  const go = async (next: SessionScreen, ticket: Ticket) => {
+    if (!(await flush()) || !(await leave())) return;
+    if (isFresh(hiddenSave, ticket)) setScreen(next);
   };
 
   return {
     screen,
-    setScreen,
     go,
+    showOverview: (ticket: Ticket) => {
+      if (isFresh(hiddenSave, ticket)) setScreen({ kind: "overview" });
+    },
+    ticket: () => takeTicket(hiddenSave),
     note,
+    hiddenSave,
     overviewVersion,
     setFormDirty: (dirty: boolean) => {
       formDirty.current = dirty;
     },
     leave,
+    flush,
   };
 }

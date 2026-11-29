@@ -16,6 +16,7 @@ import {
 } from "@/components/FileTree/FileTree";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
+import { type HiddenSave, type Ticket, takeTicket } from "@/lib/hiddenSave";
 import {
   chooseNotesFolder,
   createEntry,
@@ -117,8 +118,9 @@ export type NotesMenuProps = {
   // selected row, so selecting a folder leaves the current note open.
   openNote: string | null;
   setOpenNote: Dispatch<SetStateAction<string | null>>;
-  // Opens a file in the main panel. It can keep a pending person edit open.
-  onOpenNote?: (path: string) => void;
+  // Opens a file in the main panel, with the ticket its click or create
+  // took. It can keep a pending person edit open.
+  onOpenNote: (path: string, ticket: Ticket) => void;
   // Runs before changing the notes root. Resolving false keeps it unchanged.
   beforeChooseFolder?: () => Promise<boolean>;
   // Saves the open note before a rename, move or folder switch. Resolving
@@ -130,6 +132,8 @@ export type NotesMenuProps = {
   gameDate?: string;
   photoVersion?: number;
   onOpenMe?: () => void;
+  // Notes' gate, for the tickets of tree clicks and creates.
+  gate: HiddenSave;
 };
 
 export function NotesMenu({
@@ -141,17 +145,24 @@ export function NotesMenu({
   setSelected,
   openNote,
   setOpenNote,
-  onOpenNote = setOpenNote,
+  onOpenNote,
   beforeChooseFolder = async () => true,
   saveOpenNote = async () => true,
   me,
   gameDate,
   photoVersion = 0,
   onOpenMe = () => {},
+  gate,
 }: NotesMenuProps) {
   const notify = useToast();
   const [entries, setEntries] = useState<TreeEntry[]>();
   const loadId = useRef(0);
+  // False while the page is hidden. A list read then can be older than a
+  // chat rename, so it is dropped, and showing the page reads it again.
+  const live = useRef(false);
+  // The file list that the selection and open note were last checked
+  // against.
+  const checked = useRef<TreeEntry[]>(undefined);
   const tree = useRef<FileTreeHandle>(null);
   // Stops a second pick from starting while one is open.
   const picking = useRef(false);
@@ -176,14 +187,16 @@ export function NotesMenu({
       notify({ kind: "error", message: errorMessage(e) });
       return;
     }
-    if (id !== loadId.current) return;
+    if (id !== loadId.current || !live.current) return;
     setEntries(toTree(list));
   }, [notify]);
 
   useEffect(() => {
+    live.current = true;
     load();
     const unlisten = onNotesChanged(load);
     return () => {
+      live.current = false;
       unlisten.then((stop) => stop());
     };
   }, [load]);
@@ -228,9 +241,13 @@ export function NotesMenu({
   );
 
   // Runs after the render so that the tree has already moved the selection
-  // and open folders of a renamed or moved entry to its new path.
+  // and open folders of a renamed or moved entry to its new path. Only a new
+  // file list counts: on return from a hidden tab the effect runs again
+  // over the list from before the hide, which a chat rename can have made
+  // out of date.
   useEffect(() => {
-    if (!entries) return;
+    if (!entries || entries === checked.current) return;
+    checked.current = entries;
     const paths = pathsOf(entries);
     setExpanded((prev) => new Set([...prev].filter((p) => paths.has(p))));
     setSelected((path) => (path !== null && paths.has(path) ? path : null));
@@ -286,14 +303,19 @@ export function NotesMenu({
         selected={selected}
         setSelected={setSelected}
         onActivate={(entry) => {
-          if (entry.kind === "file") onOpenNote(entry.path);
+          if (entry.kind === "file") onOpenNote(entry.path, takeTicket(gate));
         }}
-        onCreate={(parent, kind, name) =>
-          reloadAfterNameEdit(createEntry(parent, kind, name)).then((path) => {
-            if (kind === "file") onOpenNote(path);
-            return path;
-          })
-        }
+        onCreate={(parent, kind, name) => {
+          // A note made after Notes hid is not opened: the note that was
+          // left stays open.
+          const ticket = takeTicket(gate);
+          return reloadAfterNameEdit(createEntry(parent, kind, name)).then(
+            (path) => {
+              if (kind === "file") onOpenNote(path, ticket);
+              return path;
+            },
+          );
+        }}
         onRename={(path, newName) =>
           reloadAfterNameEdit(
             saveFirst("it wasn't renamed")
