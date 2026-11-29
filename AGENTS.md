@@ -24,3 +24,11 @@ The pages in `client/src/AppShell.tsx` stay mounted in React `<Activity>`. A hid
 - Change the shown tab or Settings only through `showView` in `AppShell.tsx`. It counts each hide and show for the tickets at once.
 - Do not call an imperative ref from outside a page that can be hidden. Give the page another path, such as `hiddenSave` for a pending save.
 - For each new effect or handler of this kind, add a test in `client/src/App.chatTools.test.tsx` or the page's test file: hide the page while the tool or the await runs, show the page, and check what the user sees.
+
+# Pull requests
+
+- When the work has a pull request, do not report it as done until every CI check on the latest pushed commit passes.
+- Wait for each pending check. Use `gh pr checks <number> --watch`.
+- If a check fails, read its log. Fix the cause if your task allows it, push, and wait again. Otherwise, report the failure with the log lines.
+- A skipped check is not a pass. CI skips every job on a draft pull request. Report each skipped check.
+- The path filters in `.github/workflows/` start no check for some changes, such as a docs-only change. Then say in your report that no CI check ran.
