@@ -9,7 +9,12 @@ import {
 import { MarkdownEditor } from "@/components/MarkdownEditor/MarkdownEditor";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
-import { type HiddenSave, type Ticket, takeTicket } from "@/lib/hiddenSave";
+import {
+  type HiddenSave,
+  isFresh,
+  type Ticket,
+  takeTicket,
+} from "@/lib/hiddenSave";
 import { openWebLink } from "@/lib/linksApi";
 import {
   type Entry,
@@ -118,6 +123,10 @@ export function EditorMenu({
       notify({ kind: "error", message: `Couldn't find “${href}”.` });
       return;
     }
+    // The ref is detached while Notes is hidden, and a link from before a
+    // hide neither saves nor opens. Autosave and the hidden save keep the
+    // typed text.
+    if (!isFresh(hiddenSave, ticket)) return;
     // Opening another note closes this one, so its edit is saved first.
     if (!(await (note.current?.flush() ?? true))) {
       notify({

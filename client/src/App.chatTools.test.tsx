@@ -730,6 +730,39 @@ describe("a Notes click that ends while Notes is hidden", () => {
     expect(screen.queryByRole("textbox", { name: "Other.md" })).toBeNull();
   });
 
+  it("a note link whose lookup ends after Notes hid and showed again neither saves nor opens", async () => {
+    disk.set("Ogres.md", "[Other](Other.md)\n\nOriginal.");
+    disk.set("Other.md", "Other");
+    const user = await startTurn();
+    await runTool("notes_open", { path: "Ogres.md" });
+    await screen.findByRole("textbox", { name: "Ogres.md" });
+    typeInNote("Ogres.md", " Typed.");
+    notes.writeNote.mockRejectedValue({ message: "Disk full." });
+    let release = () => {};
+    const list = await notes.listNotes();
+    notes.listNotes.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(list);
+        }),
+    );
+    const link = [
+      ...screen
+        .getByRole("textbox", { name: "Ogres.md" })
+        .querySelectorAll(`.${linkStyles.link}`),
+    ].find((el) => el.textContent === "Other");
+    if (!link) throw new Error("No link");
+    fireEvent.mouseDown(link, { button: 0, ctrlKey: true });
+    await user.click(screen.getByRole("button", { name: "World" }));
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await act(async () => release());
+
+    expect(screen.queryByText(/so the link wasn't opened/)).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Ogres.md" })).toBeVisible();
+    expect(text("Ogres.md")).toBe("[Other](Other.md)\n\nOriginal. Typed.");
+    expect(screen.queryByRole("textbox", { name: "Other.md" })).toBeNull();
+  });
+
   it("a note link waiting for the note's save does not open", async () => {
     disk.set("Ogres.md", "[Other](Other.md)\n\nOriginal.");
     disk.set("Other.md", "Other");
