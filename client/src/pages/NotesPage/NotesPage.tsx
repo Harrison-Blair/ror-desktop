@@ -9,15 +9,15 @@ import { PeopleMenu } from "@/components/menus/PeopleMenu/PeopleMenu";
 import type { PeopleData } from "@/components/menus/PeopleMenu/usePeople";
 import type { NotesView } from "@/pages/NotesPage/useNotesPage";
 
-// The Notes views. They unmount when another tab is shown; their state lives
-// in useNotesPage.
+// The Notes views. Another tab hides them and stops their effects, and
+// their DOM and state stay. The app shell keeps their state in useNotesPage.
 
 export function NotesPageActions({ notes }: { notes: NotesView }) {
   return (
     <NotesMenuActions
       folder={notes.folder}
       onChooseFolder={() => notes.notesMenu.current?.chooseFolder()}
-      onCreate={notes.create}
+      onCreate={(kind) => notes.create(kind, notes.ticket())}
     />
   );
 }
@@ -43,13 +43,14 @@ export function NotesPageRail({
       openNote={notes.openNote}
       setOpenNote={notes.setOpenNote}
       onOpenNote={notes.openFile}
+      gate={notes.hiddenSave}
       beforeChooseFolder={notes.leaveCharacterEdit}
       // A pending edit is saved to the open note's old path first.
       saveOpenNote={notes.flush}
       me={me}
       gameDate={people.world?.gameDate}
       photoVersion={people.photoVersion}
-      onOpenMe={() => me && notes.openCharacter(me.id)}
+      onOpenMe={() => me && notes.openCharacter(me.id, notes.ticket())}
     />
   );
 }
@@ -87,6 +88,7 @@ export function NotesPageMain({
   return (
     <EditorMenu
       ref={notes.editorMenu}
+      hiddenSave={notes.hiddenSave}
       path={notes.openNote}
       onOpenNote={notes.followLink}
     />

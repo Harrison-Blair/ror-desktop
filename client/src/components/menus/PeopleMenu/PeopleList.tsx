@@ -183,6 +183,7 @@ export function PeopleList({
               <PersonPhoto
                 person={p}
                 photoVersion={photoVersion}
+                size="card"
                 className={styles.cardPhoto}
               />
               <span className={styles.cardBody}>
@@ -275,6 +276,7 @@ export function PeopleList({
                     <PersonPhoto
                       person={p}
                       photoVersion={photoVersion}
+                      size="card"
                       className={styles.avatar}
                     />
                     <span

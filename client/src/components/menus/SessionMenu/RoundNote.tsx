@@ -10,6 +10,7 @@ import { MarkdownEditor } from "@/components/MarkdownEditor/MarkdownEditor";
 import { SAVE_DELAY } from "@/components/menus/EditorMenu/EditorMenu";
 import { useToast } from "@/components/Toast/Toast";
 import { errorMessage } from "@/lib/errorMessage";
+import type { HiddenSave } from "@/lib/hiddenSave";
 import { openWebLink } from "@/lib/linksApi";
 import {
   ROUND_NOTE_WRITTEN,
@@ -32,6 +33,7 @@ export function RoundNote({
   subtitle,
   back,
   onBack,
+  hiddenSave,
 }: {
   ref?: Ref<RoundNoteHandle>;
   noteId: string;
@@ -39,12 +41,18 @@ export function RoundNote({
   subtitle: string;
   back: string;
   onBack: () => void;
+  // Gets the save while the Session page is hidden.
+  hiddenSave?: HiddenSave;
 }) {
   const notify = useToast();
   const [text, setText] = useState<string>();
   const [failed, setFailed] = useState(false);
   const latest = useRef<string>(undefined);
   const dirty = useRef(false);
+  // Count edits and reads, so a read that an edit or a newer read
+  // overtook is dropped.
+  const edits = useRef(0);
+  const reads = useRef(0);
   const saving = useRef<Promise<boolean>>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -75,39 +83,65 @@ export function RoundNote({
 
   useEffect(() => {
     let alive = true;
-    readRoundNote(noteId).then(
-      (disk) => {
-        if (!alive) return;
-        latest.current = disk;
-        setText(disk);
-      },
-      (e) => {
-        if (!alive) return;
-        setFailed(true);
-        notify({ kind: "error", message: errorMessage(e) });
-      },
-    );
-    // A write from the chat agent shows here unless an edit is pending,
-    // which wins.
-    const written = (event: Event) => {
-      if ((event as CustomEvent).detail !== noteId) return;
+    // Shown: the imperative handle saves again.
+    if (hiddenSave) hiddenSave.save.current = null;
+    // Reads the note again unless an edit is pending or being saved, which
+    // wins, also when the edit comes while the read runs.
+    const reread = () => {
       if (dirty.current || saving.current) return;
+      const read = ++reads.current;
+      const edit = edits.current;
       readRoundNote(noteId).then((disk) => {
-        if (!alive || dirty.current) return;
+        if (
+          !alive ||
+          read !== reads.current ||
+          edit !== edits.current ||
+          dirty.current
+        )
+          return;
         latest.current = disk;
         setText(disk);
       });
+    };
+    if (latest.current !== undefined) {
+      // Shown again after a hidden tab: the text is kept, and the save that
+      // hiding started can still run.
+      reread();
+    } else {
+      readRoundNote(noteId).then(
+        (disk) => {
+          if (!alive) return;
+          latest.current = disk;
+          setText(disk);
+          // A read that failed before a hide can work on return.
+          setFailed(false);
+        },
+        (e) => {
+          if (!alive) return;
+          setFailed(true);
+          notify({ kind: "error", message: errorMessage(e) });
+        },
+      );
+    }
+    // A write from the chat agent shows here.
+    const written = (event: Event) => {
+      if ((event as CustomEvent).detail !== noteId) return;
+      reread();
     };
     window.addEventListener(ROUND_NOTE_WRITTEN, written);
     return () => {
       alive = false;
       window.removeEventListener(ROUND_NOTE_WRITTEN, written);
       save();
+      if (hiddenSave && !hiddenSave.shown.current) {
+        hiddenSave.save.current = save;
+      }
     };
-  }, [noteId, notify, save]);
+  }, [noteId, notify, save, hiddenSave]);
 
   const change = (value: string) => {
     latest.current = value;
+    edits.current++;
     dirty.current = true;
     setText(value);
     clearTimeout(timer.current);

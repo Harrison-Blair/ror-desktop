@@ -4,6 +4,13 @@ import type { EditorMenuHandle } from "@/components/menus/EditorMenu/EditorMenu"
 import type { NotesMenuHandle } from "@/components/menus/NotesMenu/NotesMenu";
 import type { PeopleView } from "@/components/menus/PeopleMenu/PeopleMenu";
 import { useToast } from "@/components/Toast/Toast";
+import {
+  type HiddenSave,
+  isFresh,
+  type Ticket,
+  takeTicket,
+  useHiddenSave,
+} from "@/lib/hiddenSave";
 import { getNotesFolder } from "@/lib/notesApi";
 
 export type NotesPageOptions = {
@@ -22,13 +29,15 @@ export type NotesPage = {
   // Saves the open note's pending edit. Resolves false when the save failed.
   flush: () => Promise<boolean>;
   // Opens a note and shows it in the tree. Resolves false when the
-  // character form stayed open.
-  showNote: (path: string) => Promise<boolean>;
+  // character form stayed open or the ticket went stale.
+  showNote: (path: string, ticket: Ticket) => Promise<boolean>;
   // Follows a renamed, moved or deleted path. `to` is null for a delete.
   pathChanged: (from: string, to: string | null) => void;
   // Leaves the character form, asking first when it has unsaved changes.
   // Resolves false to stay on the form.
   leaveCharacterEdit: () => Promise<boolean>;
+  // Notes' gate, for tickets.
+  gate: HiddenSave;
   view: NotesView;
 };
 
@@ -43,6 +52,7 @@ export function useNotesPage(options: NotesPageOptions): NotesPage {
     showNote: view.showNote,
     pathChanged: view.pathChanged,
     leaveCharacterEdit: view.leaveCharacterEdit,
+    gate: view.hiddenSave,
     view,
   };
 }
@@ -51,6 +61,7 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
   const notify = useToast();
   const notesMenu = useRef<NotesMenuHandle>(null);
   const editorMenu = useRef<EditorMenuHandle>(null);
+  const hiddenSave = useHiddenSave(active);
   const [folder, setFolder] = useState<string>();
   // Stops StrictMode from asking twice for the startup folder.
   const askedFolder = useRef(false);
@@ -91,7 +102,10 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
     setCharacterView({ screen: "list" });
   }, []);
 
-  const flush = () => editorMenu.current?.flush() ?? Promise.resolve(true);
+  const flush = () =>
+    editorMenu.current?.flush() ??
+    hiddenSave.save.current?.() ??
+    Promise.resolve(true);
 
   // The character form follows the same discard rule as World. After
   // leaving, the next character-button click starts at its sheet again.
@@ -105,8 +119,10 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
     return true;
   };
 
-  const showNote = async (path: string) => {
-    if (!(await leaveCharacterEdit())) return false;
+  const showNote = async (path: string, ticket: Ticket) => {
+    if (!(await leaveCharacterEdit()) || !isFresh(hiddenSave, ticket)) {
+      return false;
+    }
     setCharacterView({ screen: "list" });
     setSelected(path);
     setOpenNote(path);
@@ -137,26 +153,27 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
     );
   };
 
-  const openCharacter = async (id: string) => {
-    if (!(await flush())) return;
-    if (!(await leaveCharacterEdit())) return;
-    setCharacterView({ screen: "sheet", id });
+  const openCharacter = async (id: string, ticket: Ticket) => {
+    if (!(await flush()) || !(await leaveCharacterEdit())) return;
+    if (isFresh(hiddenSave, ticket)) setCharacterView({ screen: "sheet", id });
   };
 
-  const openFile = async (path: string) => {
-    if (!(await leaveCharacterEdit())) return;
+  const openFile = async (path: string, ticket: Ticket) => {
+    if (!(await leaveCharacterEdit()) || !isFresh(hiddenSave, ticket)) return;
     setCharacterView({ screen: "list" });
     setOpenNote(path);
   };
 
-  const create = async (kind: TreeEntry["kind"]) => {
+  const create = async (kind: TreeEntry["kind"], ticket: Ticket) => {
     if (kind === "file" && !(await leaveCharacterEdit())) return;
+    if (!isFresh(hiddenSave, ticket)) return;
     if (kind === "file") setCharacterView({ screen: "list" });
     notesMenu.current?.startCreate(kind);
   };
 
   // A link in the editor opens its note.
-  const followLink = (path: string) => {
+  const followLink = (path: string, ticket: Ticket) => {
+    if (!isFresh(hiddenSave, ticket)) return;
     setSelected(path);
     setCharacterView({ screen: "list" });
     setOpenNote(path);
@@ -165,6 +182,8 @@ function useNotesView({ active, confirmDiscard }: NotesPageOptions) {
   return {
     notesMenu,
     editorMenu,
+    hiddenSave,
+    ticket: () => takeTicket(hiddenSave),
     folder,
     pickFolder,
     expanded,

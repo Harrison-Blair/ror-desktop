@@ -54,7 +54,8 @@ let app: AppBridge;
 let context: ToolContext;
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // Back to the mocks' first implementations, so no test leaks into the next.
+  vi.resetAllMocks();
   disk = new Map([
     ["Ogres.md", "Ogres live in the hills.\nOgres eat goats.\nThe end."],
     ["Keep.md", "A keep."],

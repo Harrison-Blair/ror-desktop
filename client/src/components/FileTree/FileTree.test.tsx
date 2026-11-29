@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import confirmStyles from "@/components/ConfirmDialog/ConfirmDialog.module.css";
 import {
@@ -28,28 +28,37 @@ const onDelete = vi.fn<FileTreeProps["onDelete"]>();
 const confirmDelete = vi.fn<FileTreeProps["confirmDelete"]>();
 let handle: FileTreeHandle | null;
 
-function Harness({ items }: { items: TreeEntry[] }) {
+function Harness({
+  items,
+  mode = "visible",
+}: {
+  items: TreeEntry[];
+  mode?: "visible" | "hidden";
+}) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <ToastProvider>
-      <FileTree
-        ref={(value) => {
-          handle = value;
-        }}
-        label="Pages"
-        labels={{ file: "page" }}
-        entries={items}
-        expanded={expanded}
-        setExpanded={setExpanded}
-        selected={selected}
-        setSelected={setSelected}
-        onCreate={onCreate}
-        onRename={onRename}
-        onMove={onMove}
-        onDelete={onDelete}
-        confirmDelete={confirmDelete}
-      />
+      <Activity mode={mode}>
+        <FileTree
+          ref={(value) => {
+            handle = value;
+          }}
+          label="Pages"
+          labels={{ file: "page" }}
+          entries={items}
+          expanded={expanded}
+          setExpanded={setExpanded}
+          selected={selected}
+          setSelected={setSelected}
+          onCreate={onCreate}
+          onRename={onRename}
+          onMove={onMove}
+          onDelete={onDelete}
+          confirmDelete={confirmDelete}
+        />
+      </Activity>
+      <button type="button">World</button>
     </ToastProvider>
   );
 }
@@ -95,6 +104,28 @@ describe("FileTree", () => {
     expect(onRename).toHaveBeenCalledTimes(1);
     expect(onRename).toHaveBeenCalledWith("Outline.txt", "Plan");
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("a rename keeps its focus over a hide and show before the new list comes", async () => {
+    onRename.mockResolvedValue("Plan.txt");
+    const { user, rerender } = renderTree();
+    focusItem("Outline");
+    await user.keyboard("{F2}Plan{Enter}");
+    await act(async () => {});
+
+    // A tab button takes the focus, and the tree is hidden and shown again
+    // while the list still has Outline.
+    act(() => screen.getByRole("button", { name: "World" }).focus());
+    rerender(<Harness items={entries} mode="hidden" />);
+    rerender(<Harness items={entries} mode="visible" />);
+    rerender(
+      <Harness
+        items={[entries[0], { kind: "file", name: "Plan", path: "Plan.txt" }]}
+      />,
+    );
+
+    expect(item("Plan")).toHaveAttribute("tabindex", "0");
+    expect(item("Drafts")).toHaveAttribute("tabindex", "-1");
   });
 
   it.each([

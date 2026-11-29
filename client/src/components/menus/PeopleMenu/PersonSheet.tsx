@@ -1,4 +1,5 @@
 import { Pencil, Star, Trash2 } from "lucide-react";
+import { useId } from "react";
 import {
   DescriptionField,
   type Pending,
@@ -69,6 +70,8 @@ export function PersonSheet({
   onSave,
   onDelete,
 }: PersonSheetProps) {
+  // World and the Notes character view can each hold a sheet.
+  const id = useId();
   const age = ageOf(person, gameDate);
   const dates = sheetDateLine(person);
   const places = placeLine(person);
@@ -193,10 +196,11 @@ export function PersonSheet({
             <PersonPhoto
               person={person}
               photoVersion={photoVersion}
+              size="full"
               className={styles.portrait}
             />
-            <section className={styles.stats} aria-labelledby="sheet-stats">
-              <h2 id="sheet-stats" className={styles.h3}>
+            <section className={styles.stats} aria-labelledby={`${id}-stats`}>
+              <h2 id={`${id}-stats`} className={styles.h3}>
                 Stats
               </h2>
               {statNames.map((name, i) => (
@@ -220,9 +224,12 @@ export function PersonSheet({
       {editing === "description" ? (
         editor("description")
       ) : (
-        <section className={styles.section} aria-labelledby="sheet-description">
+        <section
+          className={styles.section}
+          aria-labelledby={`${id}-description`}
+        >
           <div className={styles.sectionHead}>
-            <h2 id="sheet-description" className={styles.h3}>
+            <h2 id={`${id}-description`} className={styles.h3}>
               Description
             </h2>
             {pencil("description")}
@@ -233,9 +240,9 @@ export function PersonSheet({
       {editing === "resume" ? (
         editor("resume")
       ) : (
-        <section className={styles.section} aria-labelledby="sheet-resume">
+        <section className={styles.section} aria-labelledby={`${id}-resume`}>
           <div className={styles.sectionHead}>
-            <h2 id="sheet-resume" className={styles.h3}>
+            <h2 id={`${id}-resume`} className={styles.h3}>
               Resume
             </h2>
             {pencil("resume")}
