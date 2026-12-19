@@ -32,3 +32,9 @@ These documents describe how the group plays the game. They describe play when t
 | [Notes](knowledge/notes.md) | How players keep notes and who can read them |
 | [Projects](knowledge/projects.md) | Work that continues across turns and how players record it |
 | [Research](knowledge/research.md) | Research during play and campaign prices |
+
+## Proposals
+
+| Document | Contents |
+| --- | --- |
+| [Proposed rules](proposals.md) | Rules that the group did not agree to yet: the finish round of a project and the owner of unfinished business |
