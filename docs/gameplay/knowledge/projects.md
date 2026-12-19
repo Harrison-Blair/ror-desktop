@@ -8,7 +8,7 @@ Sometimes the game master gives an estimate of how long the work will take. If t
 
 - The game master sets the cost. A project can cost one sum at the start, an amount every round, or both. An amount every round settles like other payments.
 - The game master decides whether the project needs skill checks and whether it has setbacks.
-- The game master may give a progress update during a later turn. The player can also ask for an update.
+- The game master may give a progress update during a later turn. The player can also ask for an update. An update can be a percentage or a quantity, for example the kilometers of a railway.
 - The game master decides when the project ends. This can occur in the interterm or during a player's turn.
 
 ## How players keep project notes

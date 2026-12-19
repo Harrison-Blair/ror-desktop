@@ -12,6 +12,10 @@ Sometimes the game master chooses a target from 1 to 200 before the roll. The ac
 
 On success, the action goes ahead. On failure, the game master describes the consequences.
 
+## Rolls of the game master
+
+Sometimes the game master also rolls. The game master chooses when to do this. The roll can be for a game master character, for example in a negotiation. The roll can also decide an outcome, for example the reply of a government.
+
 ## Contests between players
 
 Players can compete, for example with rival bids or sabotage. Each acting player rolls against a target that the game master sets. The game master then rules on the result.
