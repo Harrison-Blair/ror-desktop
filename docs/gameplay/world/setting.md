@@ -20,7 +20,9 @@ The game master decides these items case by case. The group keeps them without a
 - Starting stats and resources.
 - How and when two actions that conflict resolve.
 - The size of a stat change.
-- What counts as a major action.
+- When the game master rolls.
+- When players can act in the interterm.
+- When a purchase arrives.
 - Project costs, setbacks, and completion.
 - Which real events still happen.
 - Campaign prices.

@@ -39,7 +39,6 @@ ste-lint.py --glossary <skill>/references/base-glossary.md --glossary docs/gloss
 | turn limit | The soft time limit on a turn, about 20 minutes. | |
 | turn timer | The clock on screen that counts down the turn limit. | |
 | action | One thing that a character does in a turn. | |
-| major action | An action that counts toward the soft limit of about 3 actions in a turn. | |
 | standing order | An order that continues every round until the player changes it. | |
 
 ## Rules

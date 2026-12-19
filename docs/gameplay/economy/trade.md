@@ -19,3 +19,5 @@ The buyer records the quantity purchased and the total price. The buyer deducts 
 ## Trades with game master characters
 
 The game master plays the other side and sets the price. The game master can ask for a [skill check](../sessions/skill-checks.md), for example to negotiate.
+
+The game master decides when a purchase arrives. For example, it can arrive in the next round.
